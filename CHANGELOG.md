@@ -4,7 +4,10 @@ Highlights per release. Full notes live in the tagged
 `RELEASE_NOTES_v*.md` files and on the
 [releases page](https://github.com/Developer-lfierro743/apatch-chroot/releases).
 
-## Unreleased — Native Go CLI
+## v0.6.0-rc.1 — Native Go CLI preview (versionCode 22)
+
+This is a manual-download prerelease. It is not offered by the stable APatch
+updater, and live login from Termux on a flashed module is still unverified.
 
 - Ship a compiled arm64 Android `apatch-chroot` command in the module. Existing
   commands, session flags, help topics, and container paths stay the same. The

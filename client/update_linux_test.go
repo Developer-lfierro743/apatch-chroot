@@ -14,15 +14,37 @@ import (
 	"testing"
 )
 
-func TestFourPartReleaseComparison(t *testing.T) {
+func TestReleaseComparison(t *testing.T) {
 	for _, tt := range []struct{ current, latest, kind string }{
 		{"v0.5.6", "v0.5.6.1", "subpatch"}, {"v0.5.6.1", "v0.5.7", "patch"},
 		{"v0.5.6.1", "v0.6.0", "minor"}, {"v0.5.6.1", "v1.0.0", "MAJOR"},
 		{"v0.5.6.1", "v0.5.6", ""}, {"v0.5.6.0", "v0.5.6", ""},
+		{"v0.6.0-rc.1", "v0.6.0", "stable"},
+		{"v0.6.0-rc.9", "v0.6.0.1", "subpatch"},
+		{"v0.6.0-rc.1", "v0.5.6", ""},
+		{"v0.5.6", "v0.6.0-rc.1", ""},
+		{"v0.5.6", "v0.6.0-beta.1", ""},
+		{"dev", "v0.5.6", "minor"},
 	} {
 		if got := updateKind(tt.current, tt.latest); got != tt.kind {
 			t.Errorf("from %s to %s = %q, want %q", tt.current, tt.latest, got, tt.kind)
 		}
+	}
+}
+
+func TestUpdaterDoesNotOfferUnpublishedOrPrereleaseBuilds(t *testing.T) {
+	for _, flag := range []string{"draft", "prerelease"} {
+		t.Run(flag, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				fmt.Fprintf(w, `{"tag_name":"v99.0.0",%q:true}`, flag)
+			}))
+			defer srv.Close()
+			u := updater{client: srv.Client(), api: srv.URL}
+			rel, err := u.latest(context.Background())
+			if err != nil || rel.Tag != "" {
+				t.Fatalf("latest = %q, %v; want no stable release", rel.Tag, err)
+			}
+		})
 	}
 }
 

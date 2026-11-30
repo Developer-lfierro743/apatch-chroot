@@ -12,13 +12,16 @@ trap 'rm -rf "$STAGE"' EXIT
 for script in module.prop service.sh customize.sh watchdog.sh install-client.sh; do
     cp "$HERE/module/$script" "$STAGE/"
 done
-[ -f "$HERE/update.json" ] && cp "$HERE/update.json" "$STAGE/"
 
 mkdir -p "$STAGE/daemon" "$STAGE/client" "$STAGE/systemd/examples"
 version=$(sed -n 's/^version=//p' "$HERE/module/module.prop")
-if [[ ! "$version" =~ ^v[0-9]+(\.[0-9]+){2,3}$ ]]; then
+if [[ ! "$version" =~ ^v[0-9]+(\.[0-9]+){2,3}(-rc\.[1-9][0-9]*)?$ ]]; then
     printf 'invalid module version: %s\n' "$version" >&2
     exit 1
+fi
+# RCs are manual downloads. Don't bundle the manifest for the stable channel.
+if [[ "$version" != *-rc.* ]] && [ -f "$HERE/update.json" ]; then
+    cp "$HERE/update.json" "$STAGE/"
 fi
 (
     cd "$HERE"

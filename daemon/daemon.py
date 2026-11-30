@@ -25,8 +25,8 @@ import time
 
 SOCKET_PATH = "/data/local/tmp/apatch-chroot.sock"
 CONTAINERS_DIR = "/data/apatch-chroot/containers"
-# Keep in sync with client/apatch-chroot.py VERSION and module.prop.
-VERSION = "v0.5.6"
+# Keep in sync with module.prop. build.sh stamps that version into the Go CLI.
+VERSION = "v0.6.0-rc.1"
 # Where the daemon records the version it last ran, to detect an update.
 STATE_DIR = "/data/apatch-chroot"
 # The broker (Termux-uid relay) exposes this socket for the core to dial.
