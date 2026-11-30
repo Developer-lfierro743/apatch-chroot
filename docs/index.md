@@ -44,8 +44,10 @@ apatch-chroot --help                    # all commands
 
 - Rooted Android (APatch, or Magisk/KernelSU with path tweaks)
 - Termux (F-Droid build recommended)
-- Python 3.10+ (ships with Termux)
-- arm64 (x86_64 opt-in via box64 — see [box64](box64.md))
+- Python 3.10+ in Termux for the broker and core daemon
+- arm64 Android (x86_64 guest software is opt-in via [Box64](box64.md))
+
+The Go CLI is bundled in the module; Go is only needed for source builds.
 
 ## Get it
 

@@ -55,19 +55,27 @@ The CLI never touches the root core's socket directly (SELinux denies that). All
 
 - A rooted Android device with **APatch** (Magisk/KernelSU work too, with path tweaks)
 - **Termux** (F-Droid build recommended)
-- Python 3.10+ (ships with Termux)
+- **arm64 Android**. Box64 is optional for x86_64 software inside the guest.
+- Python 3.10+ in Termux for the broker and privileged backend. The CLI itself
+  is a compiled Go binary; no Go installation is needed to run a module ZIP.
 
 ## Install
 
 ### 1. Build the module zip
 
+For a source build, install Go 1.22+, Bash, `zip`, and `unzip` on Linux or in
+Termux. The build targets Android arm64 and does not require the NDK.
+
 ```sh
-./build.sh          # → apatch-chroot.zip
+bash build.sh       # → apatch-chroot.zip
 ```
 
 ### 2. Flash in APatch
 
 **APatch → Modules → Install from storage**, pick `apatch-chroot.zip`, reboot.
+When upgrading an existing APatch Chroot install, use the same module ID;
+**do not reinstall or convert your Ubuntu container.** The installer replaces
+runtime files, not `/data/apatch-chroot/containers/` or guest settings.
 
 Releases are also attached to [GitHub Releases](https://github.com/Developer-lfierro743/apatch-chroot/releases) — the module's built-in updater (`updateJson`) checks `releases/latest/download/apatch-chroot.zip`, so future upgrades are one tap from the APatch app.
 
@@ -78,7 +86,7 @@ apatch-chroot ping      # daemon alive?
 apatch-chroot list      # installed containers
 ```
 
-After a reboot the daemon takes ~30-60s to start (Android finishes booting, then FBE unlocks Termux storage, then the watchdog launches the core). Commands auto-wait up to 20s and print a hint if it's still not up.
+After a reboot the daemon takes ~30-60s to start (Android finishes booting, then FBE unlocks Termux storage, then the watchdog launches the core). If a session reports a lost connection, try `apatch-chroot ping` and check the APatch module's `daemon.log`. A dropped connection isn't automatically retried.
 
 ## Usage
 
@@ -307,13 +315,12 @@ apatch-chroot kill ubuntu     # ...until you stop the container
 | `daemon/systemctl-shim.sh` | Legacy sh systemctl shim (same fallback path). |
 | `daemon/binfmt.py` | Optional box64: registers x86_64 → box64 via binfmt_misc, scoped to the container's private mount namespace. |
 | `daemon/registry.py` | Container registry (name → rootfs/image metadata). |
-| `client/apatch-chroot.py` | Thin Termux CLI. No privileged syscalls. Connects to the broker, auto-starts it if down. |
-| `client/pages.py` | Hand-written help text for every command. |
-| `client/render.py` | Width-aware help renderer (phone-friendly, red for destructive). |
+| `client/*.go` | Native Termux CLI: parsing, width-aware help, updates, and unprivileged IPC/PTY I/O. |
+| `client/pages.py` | Help catalog shared with the legacy client and embedded in Go via `go generate ./client`. |
 | `module/module.prop` | APatch module metadata. |
 | `module/service.sh` | Starts the watchdog at boot (APatch `late_start`). |
-| `module/watchdog.sh` | Atomic-lock loop: keeps the core alive, syncs client+broker into Termux lib each boot. |
-| `module/customize.sh` | Installs the client into Termux's `PATH`. |
+| `module/watchdog.sh` | Atomic-lock loop: keeps the core alive and syncs the CLI and broker at boot. |
+| `module/install-client.sh` | Installs the CLI atomically into Termux's `PATH` and copies the unprivileged broker and helpers. |
 
 Containers live at `/data/apatch-chroot/containers/<name>/rootfs`.
 
@@ -330,26 +337,20 @@ Newline-delimited JSON requests over the broker's unix socket. Responses are fra
 0x02 + json + \n                          →  control message
 ```
 
+See the [wire protocol](docs/protocol.md) for acknowledgement and exit handling.
 Inside a `--init` container, `systemctl` talks to the init over a chroot-local unix socket (`/run/apatch-chroot/control.sock`) with one-line JSON requests/responses.
 
 ## Tests
 
 ```sh
-python3 -m unittest -v desktop_test      # safe desktop tests, no Android writes
-APATCH_TEST_XVFB=1 python3 -m unittest -v desktop_test.DesktopSmoke  # optional, needs LXQt and Xvfb
-python3 -m unittest test_systemctl -v   # 11 tests: parsing, dependency order +
-                                        # cycles, enable/disable, degraded status,
-                                        # live process start/stop, control socket
-python3 -m unittest test_loginctl -v    # 11 tests: registry round-trip, dead
-                                        # pruning, linger, terminate, output
-python3 -m unittest test_journald -v    # 9 tests: journal events, merge + unit
-                                        # filter, since/until, CLI flags
-python3 test_mounts.py                  # live on-device harness (needs the
-python3 test_client.py                  #   deployed daemon + a container)
-python3 test_alpine.py                  #   — run AFTER flashing, on the phone
+go test ./...                          # CLI, Unix sockets, PTY and updater
+go vet ./...
+python3 -m unittest -v test_broker desktop_test  # scratch only, no Android writes
+APATCH_TEST_XVFB=1 python3 -m unittest -v desktop_test.DesktopSmoke  # optional LXQt/Xvfb
 ```
 
-`test_systemctl` is stdlib-only (no pytest needed on-device).
+The `test_mounts.py`, `test_client.py`, and `test_alpine.py` scripts are legacy
+on-device harnesses. Do not run them as part of the offline suite.
 
 ## Roadmap
 
@@ -380,7 +381,10 @@ python3 test_alpine.py                  #   — run AFTER flashing, on the phone
 
 ## Release status
 
-- **Verified live on-device:** core daemon, broker, watchdog, OCI `install`, `exec`/`clone`/`push`/`pull`, mount isolation, `login` (bash -l), hardening banner + capability drops, `ports`.
+- **Unreleased Go CLI:** tested with local Unix sockets and a real PTY, and
+  packaged for Android arm64. Login from a regular Termux shell on a flashed
+  module has not been verified yet.
+- **Verified live on-device in earlier releases:** core daemon, broker, watchdog, OCI `install`, `exec`/`clone`/`push`/`pull`, mount isolation, `login` (bash -l), hardening banner + capability drops, `ports`.
 - **Unit-verified (11/11 green):** the Python systemctl — unit parsing, Environment/EnvironmentFile, dependency order + cycle handling, enable/disable symlink round-trip, degraded status, live process start/stop, control-socket round trip.
 - **New in v0.5.1, pending the live pass:** the full `--init` boot (unit-file services running under the Python supervisor) — flash v0.5.1, reboot, then `login <name> --init` → `systemctl list-units`.
 - `convert` and `--box64` degrade safely; end-to-end runs depend on the source tool's quirks (chroot-distro ghost mounts) and kernel binfmt_misc support.

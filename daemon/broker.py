@@ -1,178 +1,213 @@
 #!/data/data/com.termux/files/usr/bin/python3
-"""apatch-chroot broker — Termux-uid relay between the CLI and the root core.
-
-WHY THIS EXISTS (SELinux):
-The root core daemon's socket is denied to the untrusted_app domain (real
-Termux):
-
-    avc: denied { write } scontext=untrusted_app_27 tcontext=shell_data_file
-         tclass=sock_file
-
-So the CLI cannot connect to the core directly. Fix (the anland-termux
-pattern for the same problem): a broker running AS THE TERMUX UID owns a
-socket in Termux app storage (app_data_file — writable by the app) and relays
-to the core.
-
-Connection directions (only these two are SELinux-allowed):
-    CLI  -> broker : app uid  -> app_data_file   ALLOWED
-    core -> broker : root     -> app_data_file   ALLOWED
-    CLI  -> core   : app uid  -> root socket     DENIED  (the wall)
-
-So the broker LISTENS; both the CLI and the core connect IN to it. Protocol:
-  - The core connects and immediately sends b"CORE\n", then holds the
-    connection open as a ready relay.
-  - A CLI connects and sends its JSON request. The broker pairs it with a
-    ready core connection and pipes bytes both ways until the exchange ends.
-
-The broker holds no privilege — pure byte relay. All real work stays in root.
+"""Unprivileged Termux broker. The CLI and APatch core dial separate sockets
+in Termux's app storage; a CLI never dials a root-owned socket directly.
+See docs/protocol.md. No privileged syscalls or guest operations occur here.
 """
 
-import contextlib
+from collections import deque
+from contextlib import ExitStack, contextmanager, suppress
+import fcntl
 import os
 import signal
 import socket
+import stat
 import threading
+import time
 
 BROKER_SOCKET = "/data/data/com.termux/files/usr/tmp/apatch-chroot-broker.sock"
-# Separate socket the core dials to register as a ready relay. Two sockets means
-# no byte-peeking (which would corrupt a CLI JSON request).
 CORE_SOCKET = "/data/data/com.termux/files/usr/tmp/apatch-chroot-core.sock"
-
-_core_queue = []
-_cv = threading.Condition()
-_shutting_down = False
+NO_CORE = b'\x02{"ok":false,"error":"core not connected (is the daemon running?)"}\n'
 
 
-def _pipe(a, b):
+@contextmanager
+def _broker_lock(path):
+    fd = os.open(path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
     try:
-        while True:
-            data = a.recv(65536)
-            if not data:
-                break
-            b.sendall(data)
-    except OSError:
-        pass
-    finally:
-        for s in (a, b):
-            try:
-                s.shutdown(socket.SHUT_RDWR)
-            except OSError:
-                pass
-            try:
-                s.close()
-            except OSError:
-                pass
-
-
-def _take_core():
-    with _cv:
-        if not _core_queue:
-            _cv.wait(timeout=10.0)
-        return _core_queue.pop() if _core_queue else None
-
-
-def _handle_cli(conn):
-    """CLI connection: pair with a ready core relay and pipe both ways."""
-    core = _take_core()
-    if core is None:
         try:
-            conn.sendall(b'{"ok": false, "error": "core not connected (is the daemon running?)"}\n')
-        except OSError:
-            pass
-        conn.close()
-        return
-    t = threading.Thread(target=_pipe, args=(conn, core), daemon=True)
-    t.start()
-    _pipe(core, conn)
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            yield False
+        else:
+            yield True
+    finally:
+        # Never unlink a flock file; a second process could lock a new inode.
+        os.close(fd)
 
 
-def _listen(path):
-    """Bind a unix socket at path and return it, ready to accept."""
-    try:
-        os.unlink(path)
-    except OSError:
-        pass
-    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    s.bind(path)
-    os.chmod(path, 0o666)
-    s.listen(16)
-    return s
-
-
-def _cleanup_sockets():
-    """Unlink both broker sockets so the next start doesn't find stale ones.
-
-    On abrupt Android shutdown the broker process is SIGKILLed and these
-    sockets linger. A leftover socket file can cause the next broker (started
-    at next boot) to fail bind() with EADDRINUSE, or worse — a stale socket
-    in a weird state that the core dials but no one accepts. Removing both
-    here is idempotent and safe.
-    """
-    for path in (BROKER_SOCKET, CORE_SOCKET):
-        with contextlib.suppress(OSError):
+def _unlink_owned(path, inode):
+    with suppress(FileNotFoundError):
+        current = os.lstat(path)
+        if (current.st_dev, current.st_ino) == inode:
             os.unlink(path)
 
 
-def main():
-    global _shutting_down
-    os.makedirs(os.path.dirname(BROKER_SOCKET), exist_ok=True)
+@contextmanager
+def _listen(path):
+    # A pre-upgrade broker may be alive without our flock. Only replace a
+    # socket confirmed stale; never unlink a regular file or a symlink.
+    try:
+        st = os.lstat(path)
+    except FileNotFoundError:
+        pass
+    else:
+        if not stat.S_ISSOCK(st.st_mode):
+            raise FileExistsError(f"not a broker socket: {path}")
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as probe:
+            probe.settimeout(0.25)
+            try:
+                probe.connect(path)
+            except (ConnectionRefusedError, FileNotFoundError):
+                _unlink_owned(path, (st.st_dev, st.st_ino))
+            else:
+                raise FileExistsError(f"broker socket already in use: {path}")
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+        sock.bind(path)
+        st = os.lstat(path)
+        try:
+            os.chmod(path, 0o666)
+            sock.listen(16)
+            sock.settimeout(0.5)
+            yield sock
+        finally:
+            _unlink_owned(path, (st.st_dev, st.st_ino))
 
-    # Two sockets: the CLI dials BROKER_SOCKET, the core dials CORE_SOCKET.
-    # No byte-peeking, so a CLI JSON request is never corrupted.
-    cli_srv = _listen(BROKER_SOCKET)
-    core_srv = _listen(CORE_SOCKET)
-    print(
-        f"broker listening: cli={BROKER_SOCKET} core={CORE_SOCKET} (uid={os.getuid()})",
-        flush=True,
-    )
 
-    def _handle_signal(signum, frame):
-        """Set the shutdown flag; accept loops check it and exit.
+def _live_core(conn):
+    # The core sends nothing before a request. EOF or a reset means this
+    # parked connection died (e.g. the watchdog restarted the core).
+    try:
+        conn.recv(1, socket.MSG_PEEK | socket.MSG_DONTWAIT)
+    except BlockingIOError:
+        return True
+    except OSError:
+        pass
+    return False
 
-        We close the listening sockets from the main thread (the accept
-        loops are in other threads) so they wake from accept() with an
-        OSError, then exit. This avoids the abrupt-kill leak where stale
-        socket files survive a SIGKILL on shutdown.
-        """
-        global _shutting_down
-        _shutting_down = True
-        with contextlib.suppress(OSError):
-            cli_srv.close()
-        with contextlib.suppress(OSError):
-            core_srv.close()
 
+def _pipe(source, dest):
+    try:
+        while True:
+            data = source.recv(65536)
+            if not data:
+                # Preserve the other direction: its final frame may still be
+                # in flight. Only close both halves on a hard failure.
+                with suppress(OSError):
+                    dest.shutdown(socket.SHUT_WR)
+                return
+            dest.sendall(data)
+    except OSError:
+        for s in (source, dest):
+            with suppress(OSError):
+                s.shutdown(socket.SHUT_RDWR)
+
+
+def _reject(conn):
+    # Drain a queued request so close() does not reset the peer waiting for
+    # the error. Bound the work even if the caller keeps streaming data.
+    with suppress(OSError):
+        conn.setblocking(False)
+        for _ in range(16):
+            try:
+                if not conn.recv(65536):
+                    break
+            except BlockingIOError:
+                break
+        conn.settimeout(1.0)
+        conn.sendall(NO_CORE)
+        conn.shutdown(socket.SHUT_WR)
+
+
+class Broker:
+    def __init__(self, cli_path, core_path, wait=10.0):
+        self.cli_path = cli_path
+        self.core_path = core_path
+        self.wait = wait
+        self.queue = deque()
+        self.cv = threading.Condition()
+        self.stopping = threading.Event()
+
+    def stop(self):
+        self.stopping.set()
+
+    def _take_core(self):
+        end = time.monotonic() + self.wait
+        while not self.stopping.is_set():
+            with self.cv:
+                if self.queue:
+                    core = self.queue.popleft()
+                else:
+                    remaining = end - time.monotonic()
+                    if remaining <= 0:
+                        break
+                    self.cv.wait(remaining)
+                    continue
+            if _live_core(core):
+                return core
+            core.close()
+        return None
+
+    def _handle_cli(self, conn):
+        with conn:
+            core = self._take_core()
+            if core is None:
+                _reject(conn)
+                return
+            with core:
+                upstream = threading.Thread(target=_pipe, args=(conn, core), daemon=True)
+                upstream.start()
+                _pipe(core, conn)
+                upstream.join()
+
+    def _accept_core(self, listener):
+        while not self.stopping.is_set():
+            try:
+                conn, _ = listener.accept()
+            except socket.timeout:
+                continue
+            except OSError:
+                return
+            with self.cv:
+                if self.stopping.is_set():
+                    conn.close()
+                    return
+                # Bound stale relays if the core restarts several times
+                # before the next CLI call drains the queue.
+                if len(self.queue) >= 32:
+                    self.queue.popleft().close()
+                self.queue.append(conn)
+                self.cv.notify()
+
+    def serve(self):
+        os.makedirs(os.path.dirname(self.cli_path), exist_ok=True)
+        with _broker_lock(self.cli_path + ".lock") as acquired:
+            if not acquired:
+                return
+            with ExitStack() as stack:
+                cli_srv = stack.enter_context(_listen(self.cli_path))
+                core_srv = stack.enter_context(_listen(self.core_path))
+                print(f"broker listening: cli={self.cli_path} core={self.core_path} (uid={os.getuid()})", flush=True)
+                threading.Thread(target=self._accept_core, args=(core_srv,), daemon=True).start()
+                try:
+                    while not self.stopping.is_set():
+                        try:
+                            conn, _ = cli_srv.accept()
+                        except socket.timeout:
+                            continue
+                        threading.Thread(target=self._handle_cli, args=(conn,), daemon=True).start()
+                finally:
+                    self.stop()
+                    with self.cv:
+                        self.cv.notify_all()
+                        while self.queue:
+                            self.queue.popleft().close()
+
+
+def main(cli_path=BROKER_SOCKET, core_path=CORE_SOCKET, wait=10.0):
+    broker = Broker(cli_path, core_path, wait)
     for sig in (signal.SIGTERM, signal.SIGINT):
-        with contextlib.suppress(OSError):
-            signal.signal(sig, _handle_signal)
-
-    def accept_core():
-        while not _shutting_down:
-            try:
-                conn, _ = core_srv.accept()
-            except OSError:
-                break  # socket closed by signal handler
-            with _cv:
-                _core_queue.append(conn)
-                _cv.notify()
-
-    def accept_cli():
-        while not _shutting_down:
-            try:
-                conn, _ = cli_srv.accept()
-            except OSError:
-                break  # socket closed by signal handler
-            threading.Thread(target=_handle_cli, args=(conn,), daemon=True).start()
-
-    threading.Thread(target=accept_core, daemon=True).start()
-    accept_cli()
-
-    # Signal handler closed the sockets; accept_cli() returned. Drain any
-    # in-flight relays briefly, then unlink the socket files so the next
-    # broker start (after a reboot) doesn't find stale ones.
-    _cleanup_sockets()
-    print("broker exiting cleanly", flush=True)
+        signal.signal(sig, lambda *_: broker.stop())
+    broker.serve()
 
 
 if __name__ == "__main__":
     main()
-

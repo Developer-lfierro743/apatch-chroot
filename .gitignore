@@ -6,3 +6,4 @@ daemon.log
 .venv/
 .DS_Store
 test_*.py
+!test_broker.py

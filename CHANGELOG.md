@@ -4,6 +4,22 @@ Highlights per release. Full notes live in the tagged
 `RELEASE_NOTES_v*.md` files and on the
 [releases page](https://github.com/Developer-lfierro743/apatch-chroot/releases).
 
+## Unreleased — Native Go CLI
+
+- Ship a compiled arm64 Android `apatch-chroot` command in the module. Existing
+  commands, session flags, help topics, and container paths stay the same. The
+  privileged backend and Termux broker still use Python.
+- `login`, `run`, and `desktop` now wait for the session acknowledgement before
+  forwarding input. Interrupted connections produce a readable error and a
+  nonzero status, with the original terminal settings restored. Normal PTY
+  exits retain the guest's exit status.
+- Prevent duplicate broker binds, skip disconnected core relays, and return a
+  framed error when the core is unavailable. `ports` now reads the daemon's
+  reply, and arguments after `--` reach the guest unchanged.
+- Upgrade replaces the Termux launcher and broker files, not the Ubuntu rootfs
+  or saved container settings. The Android package and socket behavior are
+  verified in local tests; live Termux login on a flashed module is pending.
+
 ## v0.5.6 — LXQt desktop (versionCode 21)
 
 - `apatch-chroot desktop NAME` reuses Termux:X11 and optionally PulseAudio. The

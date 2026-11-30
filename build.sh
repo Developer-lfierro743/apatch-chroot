@@ -1,70 +1,47 @@
 #!/data/data/com.termux/files/usr/bin/bash
-# Build a flashable APatch module zip.
-#
-# The zip root must contain module.prop (APatch reads it there), plus the
-# daemon/ and client/ trees that service.sh and customize.sh copy into place.
-# We assemble into a staging dir so the zip layout is exactly:
-#
-#   module.prop
-#   service.sh
-#   customize.sh
-#   daemon/*.py
-#   client/*.py
-#
-# Usage: ./build.sh [output.zip]   (default: apatch-chroot.zip)
-
+# Build a flashable arm64 Android APatch module. Python is still used by the
+# broker and privileged core; only the standalone Termux CLI is compiled.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 OUT="${1:-$HERE/apatch-chroot.zip}"
+[[ "$OUT" = /* ]] || OUT="$PWD/$OUT"
 STAGE="$(mktemp -d)"
 trap 'rm -rf "$STAGE"' EXIT
 
-# Module glue at the zip root.
-cp "$HERE/module/module.prop"  "$STAGE/"
-cp "$HERE/module/service.sh"   "$STAGE/"
-cp "$HERE/module/customize.sh" "$STAGE/"
-cp "$HERE/module/watchdog.sh"  "$STAGE/"
-# Update manifest (also served from GitHub raw for the updateJson URL).
+for script in module.prop service.sh customize.sh watchdog.sh install-client.sh; do
+    cp "$HERE/module/$script" "$STAGE/"
+done
 [ -f "$HERE/update.json" ] && cp "$HERE/update.json" "$STAGE/"
 
-# Daemon + client trees (no __pycache__) + the Modified systemd suite.
-mkdir -p "$STAGE/daemon" "$STAGE/client" "$STAGE/systemd"
-for f in "$HERE"/daemon/*.py; do
-    cp "$f" "$STAGE/daemon/"
-done
-# The Modified systemd suite (systemctl, loginctl, journald + examples):
-# the daemon stages these into containers and needs them beside daemon/.
-for f in "$HERE"/systemd/*.py; do
-    [ -f "$f" ] && cp "$f" "$STAGE/systemd/"
-done
-if [ -d "$HERE/systemd/examples" ]; then
-    mkdir -p "$STAGE/systemd/examples"
-    for f in "$HERE"/systemd/examples/*; do
-        [ -f "$f" ] && cp "$f" "$STAGE/systemd/examples/"
-    done
+mkdir -p "$STAGE/daemon" "$STAGE/client" "$STAGE/systemd/examples"
+version=$(sed -n 's/^version=//p' "$HERE/module/module.prop")
+if [[ ! "$version" =~ ^v[0-9]+(\.[0-9]+){2,3}$ ]]; then
+    printf 'invalid module version: %s\n' "$version" >&2
+    exit 1
 fi
-# The container init supervisor (POSIX sh) ships in the daemon dir too.
-for f in "$HERE"/daemon/*.sh; do
-    [ -f "$f" ] && cp "$f" "$STAGE/daemon/"
-done
-# The default ~/.bashrc template (no extension — must be copied explicitly).
-[ -f "$HERE/daemon/default-bashrc" ] && cp "$HERE/daemon/default-bashrc" "$STAGE/daemon/"
-for f in "$HERE"/client/*.py; do
-    cp "$f" "$STAGE/client/"
-done
-# Helper scripts (desktop setup, etc.) ship in scripts/.
-if [ -d "$HERE/scripts" ]; then
-    mkdir -p "$STAGE/scripts"
-    for f in "$HERE"/scripts/*; do
-        [ -f "$f" ] && cp "$f" "$STAGE/scripts/"
-    done
-fi
+(
+    cd "$HERE"
+    GOOS=android GOARCH=arm64 CGO_ENABLED=0 GOTOOLCHAIN=local go build \
+        -trimpath -buildvcs=false -ldflags "-s -w -X main.version=$version" \
+        -o "$STAGE/client/apatch-chroot" ./client
+)
 
-# Zip from inside the staging dir so paths are relative (no leading ./).
-cd "$STAGE"
-rm -f "$OUT"
-zip -r -X "$OUT" . -x '*.pyc' '*__pycache__*' >/dev/null
+cp "$HERE/daemon/"*.py "$HERE/daemon/"*.sh "$HERE/daemon/default-bashrc" "$STAGE/daemon/"
+cp "$HERE/systemd/"*.py "$HERE/systemd/README.md" "$STAGE/systemd/"
+for f in "$HERE"/systemd/examples/*; do
+    [ -f "$f" ] && cp "$f" "$STAGE/systemd/examples/"
+done
+mkdir -p "$STAGE/scripts"
+for f in "$HERE"/scripts/*; do
+    [ -f "$f" ] && cp "$f" "$STAGE/scripts/"
+done
 
+# Write the archive outside the input tree so a failed build never produces a
+# partial installer at the requested path. Keep the ZIP separate from the Git tree.
+ARCHIVE=$(mktemp "${OUT}.XXXXXXXX")
+trap 'rm -rf "$STAGE"; rm -f "$ARCHIVE"' EXIT
+rm -f "$ARCHIVE"
+(cd "$STAGE" && zip -q -r -X "$ARCHIVE" . -x '*.pyc' '*__pycache__*')
+mv -fT "$ARCHIVE" "$OUT"
 echo "built: $OUT"
-unzip -l "$OUT" | sed -n '1,40p'

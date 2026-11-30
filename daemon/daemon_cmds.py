@@ -846,49 +846,12 @@ def run_container(args, conn, *, desktop=False):
 
     os.close(slave_fd)
     _SESSIONS.setdefault(name, []).append(pid)
-    send_control({"ok": True, "data": {"pid": pid}})
-
-    conn.setblocking(False)
     try:
-        while True:
-            try:
-                readable, _, _ = select.select([master_fd, conn], [], [], 1.0)
-            except (OSError, ValueError):
-                break
-            if master_fd in readable:
-                try:
-                    data = os.read(master_fd, MAX)
-                except OSError:
-                    data = b""
-                if not data:
-                    if desktop:
-                        _, status = os.waitpid(pid, 0)
-                        send_control({"ok": True, "data": {"exit": os.waitstatus_to_exitcode(status)}})
-                        return None
-                    break
-                send_data(data)
-            if conn in readable:
-                try:
-                    incoming = conn.recv(MAX)
-                except OSError:
-                    incoming = b""
-                if not incoming:
-                    break
-                with contextlib.suppress(OSError):
-                    os.write(master_fd, incoming)
-            # Reap if the child already exited and the pty drained.
-            wpid, status = os.waitpid(pid, os.WNOHANG)
-            if wpid == pid:
-                _unregister_session(name, pid)
-                # Drain remaining output.
-                with contextlib.suppress(OSError):
-                    while True:
-                        data = os.read(master_fd, MAX)
-                        if not data:
-                            break
-                        send_data(data)
-                send_control({"ok": True, "data": {"exit": os.waitstatus_to_exitcode(status)}})
-                return None
+        # Time-bound writes without losing frames to sendall() on a socket
+        # explicitly put in nonblocking mode. The idle session is not timed out.
+        conn.settimeout(15.0)
+        send_control({"ok": True, "data": {"pid": pid}})
+        _relay_pty(conn, master_fd, pid, send_data, send_control)
     finally:
         with contextlib.suppress(OSError):
             os.close(master_fd)
@@ -896,6 +859,48 @@ def run_container(args, conn, *, desktop=False):
             os.waitpid(pid, os.WNOHANG)
         _unregister_session(name, pid)
     return None
+
+
+def _read_pty(fd):
+    try:
+        return os.read(fd, MAX)
+    except OSError as e:
+        if e.errno != errno.EIO:
+            raise
+        return b""  # Linux PTY master after the last slave closes
+
+
+def _relay_pty(conn, master_fd, pid, send_data, send_control):
+    master_open = True
+    while True:
+        watchers = [master_fd, conn] if master_open else [conn]
+        readable, _, _ = select.select(watchers, [], [], 1.0)
+        if master_fd in readable:
+            data = _read_pty(master_fd)
+            if data:
+                send_data(data)
+            else:
+                # A normal logout can signal PTY EOF before waitpid reports
+                # the exit. Stop polling the closed PTY, not the child.
+                master_open = False
+        if conn in readable:
+            incoming = conn.recv(MAX)
+            if not incoming:
+                return  # client disconnected
+            if master_open:
+                with contextlib.suppress(OSError):
+                    os.write(master_fd, incoming)
+        wpid, status = os.waitpid(pid, os.WNOHANG)
+        if wpid == pid:
+            # Flush already-buffered output. Do not block if a descendant
+            # still holds the slave open.
+            while master_open and select.select([master_fd], [], [], 0)[0]:
+                data = _read_pty(master_fd)
+                if not data:
+                    break
+                send_data(data)
+            send_control({"ok": True, "data": {"exit": os.waitstatus_to_exitcode(status)}})
+            return
 
 
 def _unregister_session(name, pid):
