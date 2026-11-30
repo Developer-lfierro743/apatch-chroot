@@ -28,16 +28,23 @@ chroot container runtime for rooted Android — and contributions are welcome.
 ```sh
 git clone https://github.com/Developer-lfierro743/apatch-chroot.git
 cd apatch-chroot
-./build.sh          # builds apatch-chroot.zip
+bash build.sh       # builds the arm64 Android module ZIP
 ```
 
-Python 3.10+ for the daemon and client. The container init and systemctl shim
-are POSIX sh (no bashisms — they run in minimal containers).
+Source builds use Go 1.22+, Bash, `zip`, and `unzip`; no Android NDK is needed.
+Python 3.10+ in Termux is still required by the daemon and broker. The guest's
+legacy init and systemctl shim use POSIX sh (no bashisms).
 
 ## Testing
 
-- Unit-level checks can run on a desktop (no device needed): the flag parser,
-  the help renderer, the init supervisor logic, the systemctl shim.
+```sh
+go test ./...
+go vet ./...
+python3 -m unittest -v test_broker desktop_test
+```
+
+- These tests run with local Unix sockets and scratch files; do not start
+  a production daemon or flash the module to test the protocol.
 - Mount/namespace and `--shared-display` behavior **must be tested on a real
   rooted device** — desktop Linux won't reproduce Android's seccomp/SELinux.
 - If you change mount handling, verify host audio survives:
@@ -48,8 +55,9 @@ are POSIX sh (no bashisms — they run in minimal containers).
 1. Fork and branch (`feat/…` or `fix/…`).
 2. Keep the commit message format: a short imperative subject, then a body
    explaining *why* (see `git log` for examples).
-3. Update docs — if you add a command or flag, update `client/pages.py` (help),
-   `README.md`, and the relevant `docs/*.md` page.
+3. If you add a command or flag, update `client/pages.py`, run
+   `go generate ./client`, and commit the resulting `client/help.json`.
+   Update `README.md` and the relevant `docs/*.md` page too.
 4. Open a PR describing what and why, and whether it was tested on-device.
 
 ## What's most wanted

@@ -56,40 +56,17 @@ trap cleanup_lock EXIT
 # "watchdog itself died, nothing to do". The loop's own children (pgrep,
 # sleep) do not match the daemon cmdline, so pgrep -f is safe here.
 DAEMON_PID=""
+client_synced=false
+TERMUX_USR=/data/data/com.termux/files/usr
 
 while true; do
     if [ -x "$PYTHON" ]; then
-        # Keep the client + broker in sync with the flashed module on every
-        # boot. The module dir is system_file context (app can't read it), so
-        # the daemon (root) copies them into Termux's app-readable lib. The
-        # broker MUST be app-readable because the CLI (Termux uid) spawns it.
-        # This also fixes client drift across reflashes.
-        CLIENT_SRC=$MODDIR/client
-        CLIENT_DST=/data/data/com.termux/files/usr/lib/apatch-chroot
-        if [ -d "$CLIENT_SRC" ]; then
-            mkdir -p "$CLIENT_DST" 2>/dev/null
-            for cf in "$CLIENT_SRC"/*.py; do
-                [ -f "$cf" ] && cp -f "$cf" "$CLIENT_DST/" 2>/dev/null
-            done
-            chmod 644 "$CLIENT_DST/"*.py 2>/dev/null
-        fi
-        # The broker lives in the daemon dir; copy it beside the client so the
-        # CLI's _start_broker() finds it in app-readable space.
-        if [ -f "$DAEMON_DIR/broker.py" ]; then
-            cp -f "$DAEMON_DIR/broker.py" "$CLIENT_DST/broker.py" 2>/dev/null
-            chmod 644 "$CLIENT_DST/broker.py" 2>/dev/null
-        fi
-        # Helper scripts (fix-login.sh, setup-desktop.sh) — copy into Termux's
-        # bin so users can run them after an update. The module dir is
-        # system_file context (app can't read it), so they must be copied out.
-        if [ -d "$MODDIR/scripts" ]; then
-            SCRIPTS_DST=/data/data/com.termux/files/usr/bin
-            mkdir -p "$SCRIPTS_DST" 2>/dev/null
-            for sf in "$MODDIR"/scripts/*; do
-                [ -f "$sf" ] || continue
-                cp -f "$sf" "$SCRIPTS_DST/$(basename "$sf")" 2>/dev/null
-                chmod 755 "$SCRIPTS_DST/$(basename "$sf")" 2>/dev/null
-            done
+        # Re-sync once per boot (or retry a failed installation). Replacing a
+        # multi-megabyte binary every poll wastes I/O and can disrupt a launch.
+        if ! "$client_synced"; then
+            if sh "$MODDIR/install-client.sh" "$MODDIR" "$TERMUX_USR" >> "$LOG" 2>&1; then
+                client_synced=true
+            fi
         fi
 
         # Remove a stale socket from a previous (abruptly-killed) daemon so

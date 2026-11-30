@@ -53,12 +53,15 @@ blocks the connection regardless of Unix permissions.
 **Broker** (`daemon/broker.py`)
 - Runs as the **Termux uid**, so it owns an `app_data_file` socket the CLI *can*
   reach.
-- A pure **byte relay**: pairs each CLI connection with one of the core's dialed
-  connections and pipes bytes both ways. It holds no state and does no work.
+- Pairs each CLI connection with a connected core relay and pipes bytes in both
+  directions. One broker owns the socket paths; parked connections that have
+  already closed are discarded.
 
-**Client** (`client/apatch-chroot.py`)
-- Thin CLI, no privileged syscalls. Connects to the broker and speaks the
-  protocol. Renders help, parses flags, prints results.
+**Client** (`client/*.go`)
+- A compiled Go command in Termux's `bin`. No privileged syscalls. Connects to
+  the broker, parses flags, renders help, and streams guest I/O.
+- The CLI itself doesn't run under Python. The broker and core still require
+  Termux Python, and the updater uses it for Android DNS when needed.
 
 The direction is the key insight: because the **CLI can't dial root** but
 **root can dial the app's socket**, the core reaches *out* to the broker, and the
@@ -74,8 +77,9 @@ problem.)
 4. Core dispatches (`handle_request`) to the right command in `daemon_cmds.py`.
 5. For `login`, the core `fork()`s a child that: unshares a **private mount
    namespace**, sets up mounts, `chroot`s, and execs `bash -l` on a PTY.
-6. PTY bytes stream back through the core → broker → client → your terminal as
-   length-prefixed frames; control messages (progress, exit code) are JSON.
+6. The core acknowledges the session before the client forwards stdin. PTY
+   bytes stream back as length-prefixed frames, then the core sends the exit
+   status. A dropped connection is an error, not a successful logout.
 
 ## File map
 
@@ -89,9 +93,8 @@ problem.)
 | `daemon/binfmt.py` | Optional box64 registration. |
 | `daemon/init.sh` | Container init (mini-systemd PID-1 supervisor). |
 | `daemon/systemctl-shim.sh` | Drop-in `systemctl` for the mini-init. |
-| `client/apatch-chroot.py` | Thin CLI. |
-| `client/pages.py` | Help text (commands + topics). |
-| `client/render.py` | Width-aware help renderer. |
+| `client/*.go` | Native Termux CLI and wire protocol. |
+| `client/pages.py` | Help catalog (embedded via `go generate ./client`). |
 | `module/*` | APatch module: boot watchdog, service handoff, installer. |
 
 ## Boot sequence
@@ -99,9 +102,8 @@ problem.)
 1. Android boots. APatch runs the module's `late_start` service.
 2. `service.sh` waits for Termux storage to unlock (FBE), then launches the
    **watchdog** detached.
-3. The **watchdog** (`watchdog.sh`) loops every 15s: if the core isn't running,
-   it starts it under an atomic lock (no duplicate daemons) and re-syncs the
-   client + broker into Termux's lib dir each boot.
+3. The **watchdog** (`watchdog.sh`) syncs the binary and broker into Termux at
+   boot, and checks every 15s whether the core needs starting.
 4. The core dials the broker and registers relay connections. Ready.
 
 This is why after a reboot the daemon takes ~30-60s to be reachable — it waits
