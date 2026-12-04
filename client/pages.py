@@ -17,6 +17,8 @@ PROGRAM_NAME = "apatch-chroot"
 CANONICAL_PROGRAM_NAME = "APatch Chroot"
 
 TOP_COMMANDS = (
+    ("chroot", "Use the chroot backend. Existing commands like login, exec, and list also work without this prefix."),
+    ("uml", "Boot your Ubuntu disk with its own Linux kernel, without the chroot daemon."),
     ("install", "Pull an image from a registry and install it as a container."),
     ("convert", "Import an existing chroot-distro container.", "must be unmounted first (kill or reboot)"),
     ("run", "Run a command in a container (non-interactive or one-shot)."),
@@ -84,6 +86,24 @@ FRONT_NOTES_PAGE2 = (
 HELP_TOPICS = ("display", "storage")
 
 HELP_PAGES = {
+    "chroot": {
+        "usage": "apatch-linux chroot COMMAND [ARGS...]",
+        "summary": "Use the existing APatch chroot daemon. Containers and their settings stay in the same place. Both unprefixed commands and the apatch-chroot alias still work.",
+        "examples": ["apatch-linux chroot list", "apatch-linux chroot login ubuntu"],
+    },
+    "uml": {
+        "usage": "apatch-linux uml status | boot [ubuntu|alpine] [OPTIONS]",
+        "summary": "Run 'apatch-linux uml boot' to start your existing ~/uml/ubuntu.ext4 with Ubuntu's normal init and a separate ARM64 kernel. No chroot daemon or su is needed. Alpine is an explicit diagnostic for kits that already contain its initramfs.",
+        "options": [
+            ("--kit DIR", "Use a different runtime directory instead of ~/uml. The module doesn't install a kit."),
+            ("--memory SIZE", "Guest RAM, for example 256M or 1G. Defaults: 256M Alpine, 512M Ubuntu."),
+            ("--network", "Enable opt-in userspace networking with umnet and passt."),
+            ("--disk FILE", "Ubuntu only: use this existing raw ext4 disk instead of ~/uml/ubuntu.ext4."),
+            ("--read-only", "Ubuntu only: attach the disk read-only and start a recovery shell by default."),
+            ("--init /PATH", "Ubuntu only: override guest init (default: /sbin/init, or /bin/bash with --read-only)."),
+        ],
+        "examples": ["apatch-linux uml status", "apatch-linux uml boot", "apatch-linux uml boot --read-only", "apatch-linux uml boot --network"],
+    },
     "desktop": {
         "usage": "desktop NAME [--check] [--shared-audio] [--user U | --root] [--min-free-mib N]",
         "summary": (

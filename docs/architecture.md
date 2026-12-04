@@ -3,8 +3,13 @@ title: Architecture
 nav_order: 2
 ---
 
-Three processes, two Android walls, one design goal: run real Linux containers
-on Android without the host noticing.
+`apatch-linux chroot …` uses the three-process chroot design below.
+`apatch-linux uml boot` launches the ARM64 UML kernel directly as the Termux
+user, optionally with `umnet` and `passt`. The guest kernel mounts the image
+as `/dev/ubda` and runs Ubuntu's own init. Container engines installed there
+see the guest kernel's cgroups, namespaces, and filesystems. The CLI doesn't
+contact the broker or root daemon, bind Android directories, or mount the
+guest disk on the host. See the [UML guide](uml.md) for paths and boot options.
 
 ## The two Android walls
 

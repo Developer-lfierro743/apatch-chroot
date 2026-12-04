@@ -163,7 +163,7 @@ func (w helpWriter) page(name string, p helpPage) {
 func (w helpWriter) front(entries [][]string, notes []string) {
 	w.line("%s %s", w.style("1;36", program), w.style("2", version))
 	w.divider()
-	w.lines("A chroot container tool for Android. Runs a privileged daemon via APatch so chroot and mounts work outside Android's app seccomp filter.", 0)
+	w.lines("Run Linux on Android with two backends: existing APatch chroot containers or an unprivileged ARM64 User-Mode Linux guest.", 0)
 	w.line("\n%s", w.style("1", "Commands:"))
 	longest := 0
 	for _, entry := range entries {

@@ -4,6 +4,27 @@ Highlights per release. Full notes live in the tagged
 `RELEASE_NOTES_v*.md` files and on the
 [releases page](https://github.com/Developer-lfierro743/apatch-chroot/releases).
 
+## v0.6.0-rc.2 — APatch Linux with chroot and UML (versionCode 23)
+
+This source preview is not offered by the stable APatch updater. A live
+Termux app-domain install and chroot login are not yet verified.
+
+- Rename the module display and primary command to **APatch Linux** /
+  `apatch-linux`. The `apatch-chroot` alias, module ID, chroot data, and update
+  URLs stay compatible.
+- Add `apatch-linux uml status` and Ubuntu-first `apatch-linux uml boot`.
+  The normal boot uses the guest's `/sbin/init`, existing services, and its
+  own kernel. It finds `~/uml/ubuntu.ext4` automatically or accepts `--disk`.
+  Networking is opt-in. The image boots only when requested, not at Android startup.
+- Reuse the entire existing `~/uml` kit without migrating or replacing it.
+  `uml status` only checks paths, and `--read-only` attaches the Ubuntu disk
+  without permitting guest writes.
+- Keep all UML components out of the privileged module installer. Ubuntu
+  doesn't require Alpine; `uml boot alpine` remains an explicit diagnostic
+  for existing kits. The builder refuses to write into `~/uml` or overwrite
+  an existing output file. The manual layout checker accepts both native
+  client names without installing the archive.
+
 ## v0.6.0-rc.1 — Native Go CLI preview (versionCode 22)
 
 This is a manual-download prerelease. It is not offered by the stable APatch

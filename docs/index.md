@@ -5,11 +5,14 @@ layout: home
 permalink: /docs/
 ---
 
-# APatch Chroot
+# APatch Linux
 
-Run real Linux distributions (Ubuntu, Debian, Alpine, …) on a rooted Android device — with its own init system, a working `systemctl`, and mount isolation that **doesn't break your Android host**.
+Run Linux on Android with either **chroot** (existing APatch containers) or
+**User-Mode Linux** (an unprivileged guest with its own kernel). Both backends
+use the `apatch-linux` command; `apatch-chroot` stays available for compatibility.
 
-A chroot-based container runtime built around a **privileged APatch daemon** and a **Termux-uid broker**, solving the two Android walls that stop naive approaches: **seccomp** (apps can't call `chroot`/`mount`) and **SELinux** (an app can't reach a root socket).
+The chroot backend uses the existing **privileged APatch daemon** and
+**Termux-uid broker**. UML boots directly from Termux and doesn't use the daemon.
 
 ## Start here
 
@@ -18,6 +21,7 @@ A chroot-based container runtime built around a **privileged APatch daemon** and
 
 ## Topics
 
+- **[UML](uml.md)** — boot a pre-existing `~/uml/ubuntu.ext4` disk with its own Linux kernel.
 - **[Services](services.md)** — mini-systemd init, the `systemctl` shim, managing services from the host.
 - **[Display](display.md)** — GUI apps via Termux:X11 (`--shared-display`).
 - **[LXQt desktop](desktop.md)** — run a lean desktop with private D-Bus and a RAM startup check.
@@ -38,6 +42,8 @@ apatch-chroot service ubuntu start sshd # manage services from host
 apatch-chroot convert ubuntu --move     # import from chroot-distro (no copy)
 apatch-chroot desktop ubuntu --check    # LXQt preflight (v0.5.6+)
 apatch-chroot --help                    # all commands
+apatch-linux uml status                 # show detected UML kernel and disk (preview)
+apatch-linux uml boot                   # start the existing Ubuntu guest (preview)
 ```
 
 ## Requirements
@@ -51,6 +57,9 @@ The Go CLI is bundled in the module; Go is only needed for source builds.
 
 ## Get it
 
-Flash the module zip from the [latest release](https://github.com/Developer-lfierro743/apatch-chroot/releases/latest) in APatch → Modules → Install from storage, then reboot.
+The [latest stable release](https://github.com/Developer-lfierro743/apatch-chroot/releases/latest)
+uses the `apatch-chroot` command. To try `apatch-linux`, build the preview
+module using the [repository's build instructions](https://github.com/Developer-lfierro743/apatch-chroot#install).
+Installing the preview is manual and doesn't change the stable update feed.
 
 > ⚠️ This runs a **root daemon** — read the [safety notes](safety.md) before installing.

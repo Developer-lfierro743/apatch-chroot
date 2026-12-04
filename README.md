@@ -1,8 +1,17 @@
-# APatch Chroot
+# APatch Linux
 
-A chroot-based Linux container tool for Android, built around a **privileged APatch daemon** with a **Termux-uid broker** — now with a **hardened containment wall** so what happens inside a container cannot break the host.
+One Android CLI with two ways to run Linux:
 
-Run real Linux distributions (Ubuntu, Debian, Alpine, …) on a rooted Android device — without the seccomp crashes that plague tools doing chroot in the Termux app process, without the SELinux wall that blocks an app from reaching a root socket, and (since v0.5.0) with the container fenced off from the host kernel's dangerous knobs.
+| Backend | Example | What it runs |
+|---|---|---|
+| **Chroot** | `apatch-linux chroot login ubuntu` | Existing Linux containers through the APatch root daemon and Termux broker. |
+| **UML** | `apatch-linux uml boot` | Your existing Ubuntu guest on its own ARM64 Linux kernel, without using the chroot daemon. |
+
+`apatch-chroot` still works as an alias. The module ID, chroot store, and
+stable updater are unchanged. For an existing `~/uml` kit, run
+`apatch-linux uml status` and see the [UML guide](docs/uml.md). Your
+`~/uml/ubuntu.ext4` stays in place and is separate from a chroot named `ubuntu`.
+`uml boot` opens it read-write; use `uml boot --read-only` for a recovery shell.
 
 > 📚 **[Documentation](https://developer-lfierro743.github.io/apatch-chroot/docs/)** · **[LXQt setup](https://developer-lfierro743.github.io/apatch-chroot/docs/desktop.html)** · [Markdown source](docs/index.md)
 >
@@ -10,7 +19,7 @@ Run real Linux distributions (Ubuntu, Debian, Alpine, …) on a rooted Android d
 
 ---
 
-## Why this exists
+## Why the chroot backend uses a daemon
 
 Two Android walls stop every naive approach:
 
@@ -26,7 +35,7 @@ libc: Fatal signal 31 (SIGSYS), code 1 (SYS_SECCOMP), syscall 159 ...
 avc: denied { write } scontext=untrusted_app_27 tcontext=shell_data_file tclass=sock_file
 ```
 
-**APatch Chroot solves both with two processes:**
+**The chroot backend solves both with two processes:**
 
 - A **privileged core daemon** runs as root at boot (outside the app seccomp filter) and performs every `chroot`/`mount`/`openpty`.
 - A **broker** runs as the *Termux uid* and owns an `app_data_file` socket the CLI can reach. The core *dials* the broker (root → app_data_file is allowed) and the broker relays bytes to the CLI.
@@ -63,21 +72,31 @@ The CLI never touches the root core's socket directly (SELinux denies that). All
 
 ### 1. Build the module zip
 
-For a source build, install Go 1.22+, Bash, `zip`, and `unzip` on Linux or in
-Termux. The build targets Android arm64 and does not require the NDK.
+For a source build, install Go 1.22+, Bash, coreutils, `zip`, and `unzip` on
+Linux or in Termux. The build targets Android arm64 and doesn't require the NDK.
 
 ```sh
-bash build.sh       # → apatch-chroot.zip
+bash build.sh                               # → apatch-linux.zip
+bash install.sh --check apatch-linux.zip     # read-only archive layout check
 ```
+
+The module contains no UML runtime or guest data. It uses your existing
+`~/uml` kit as-is. To rebuild, choose a new output ZIP path outside `~/uml`;
+the builder won't replace existing files. Use a filesystem that supports
+hard links (for example, Termux home rather than shared Android storage).
 
 ### 2. Flash in APatch
 
-**APatch → Modules → Install from storage**, pick `apatch-chroot.zip`, reboot.
+**APatch → Modules → Install from storage**, pick `apatch-linux.zip`, reboot.
 When upgrading an existing APatch Chroot install, use the same module ID;
 **do not reinstall or convert your Ubuntu container.** The installer replaces
 runtime files, not `/data/apatch-chroot/containers/` or guest settings.
 
-Releases are also attached to [GitHub Releases](https://github.com/Developer-lfierro743/apatch-chroot/releases) — the module's built-in updater (`updateJson`) checks `releases/latest/download/apatch-chroot.zip`, so future upgrades are one tap from the APatch app.
+[GitHub Releases](https://github.com/Developer-lfierro743/apatch-chroot/releases)
+keeps older ZIPs under the `apatch-chroot.zip` name. The APatch stable update
+feed is unchanged; installing an APatch Linux preview is a manual choice.
+The layout checker recognizes both compiled-client layouts used by RC1 and
+RC2. It does not install anything or verify an archive's publisher.
 
 ### 3. Verify (wait ~30-60s after boot for the daemon)
 
@@ -381,9 +400,14 @@ on-device harnesses. Do not run them as part of the offline suite.
 
 ## Release status
 
-- **Unreleased Go CLI:** tested with local Unix sockets and a real PTY, and
-  packaged for Android arm64. Login from a regular Termux shell on a flashed
-  module has not been verified yet.
+- **APatch Linux preview:** `uml boot` found a disposable Ubuntu 24.04.4
+  image and booted it on Android arm64. The guest ran systemd as PID 1 with
+  cgroup v2, accepted console input, and powered off. `uml boot --read-only`
+  used a recovery shell and left its fixture byte for byte unchanged. These
+  were shell-UID tests, not Termux app-domain tests. The original guest,
+  container engines, networking, and preview installation were not exercised.
+- **Go chroot CLI:** tested with local Unix sockets and a real PTY. Login from
+  a regular Termux shell on a flashed preview remains unverified.
 - **Verified live on-device in earlier releases:** core daemon, broker, watchdog, OCI `install`, `exec`/`clone`/`push`/`pull`, mount isolation, `login` (bash -l), hardening banner + capability drops, `ports`.
 - **Unit-verified (11/11 green):** the Python systemctl — unit parsing, Environment/EnvironmentFile, dependency order + cycle handling, enable/disable symlink round-trip, degraded status, live process start/stop, control-socket round trip.
 - **New in v0.5.1, pending the live pass:** the full `--init` boot (unit-file services running under the Python supervisor) — flash v0.5.1, reboot, then `login <name> --init` → `systemctl list-units`.

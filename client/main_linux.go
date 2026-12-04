@@ -1,5 +1,5 @@
-// apatch-chroot is the unprivileged Termux client. The APatch core alone
-// handles chroot, mount namespaces, storage, and guest setup.
+// apatch-linux runs UML as the calling user or sends chroot requests to the
+// existing privileged APatch core. The apatch-chroot name remains an alias.
 package main
 
 import (
@@ -17,7 +17,7 @@ import (
 	"time"
 )
 
-const program = "apatch-chroot"
+const program = "apatch-linux"
 
 // The module build sets this from module.prop, the release version source.
 var version = "dev"
@@ -50,8 +50,19 @@ func main() {
 }
 
 func (a cli) run(ctx context.Context, argv []string) int {
+	chrootOnly := len(argv) > 0 && argv[0] == "chroot"
+	if chrootOnly {
+		argv = argv[1:]
+		if len(argv) == 0 || (len(argv) == 1 && (argv[0] == "--help" || argv[0] == "-h")) {
+			a.showHelp([]string{"help", "chroot"})
+			return 0
+		}
+	}
 	if a.showHelp(argv) {
 		return 0
+	}
+	if !chrootOnly && argv[0] == "uml" {
+		return a.runUML(ctx, argv[1:])
 	}
 	if argv[0] == "--version" {
 		fmt.Fprintln(a.out, version)

@@ -1,9 +1,9 @@
 id=apatch_chroot
-name=APatch Chroot
-version=v0.6.0-rc.1
-versionCode=22
+name=APatch Linux
+version=v0.6.0-rc.2
+versionCode=23
 author=Developer-lfierro743
-description=Run Linux containers on Android via a privileged daemon that bypasses the app seccomp filter. Docker Hub pull, private-namespace mounts with host hardening (RO /sys, masked /dev/block+/dev/socket, capability drops, subset=pid proc), --shared-storage, container-owned DNS (Google+Cloudflare), PTY shells, mini-systemd init + systemctl shim, --shared-display (termux-x11) + --shared-audio, ports (LAN reachability), setuser least privilege, convert --move, optional box64.
+description=Run Linux on Android with APatch chroot containers or an unprivileged ARM64 User-Mode Linux guest. Existing chroot containers, OCI installs, private mounts, storage and display options, guest services, and optional box64 keep working.
 updateJson=https://raw.githubusercontent.com/Developer-lfierro743/apatch-chroot/update/apatch-chroot-update.json
 support=https://github.com/Developer-lfierro743/apatch-chroot/issues
 sourceRepo=https://github.com/Developer-lfierro743/apatch-chroot
