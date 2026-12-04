@@ -1,12 +1,27 @@
 # APatch Chroot
 
-A chroot-based Linux container tool for Android, built around a **privileged APatch daemon** with a **Termux-uid broker** — now with a **hardened containment wall** so what happens inside a container cannot break the host.
+Run Ubuntu, Debian, or Alpine on rooted Android. **APatch Chroot** runs Linux
+programs on Android's kernel, using a privileged APatch daemon and a Termux
+broker. The **APatch Linux preview** also lets you boot Ubuntu with its own
+kernel through User-Mode Linux (UML).
 
-Run real Linux distributions (Ubuntu, Debian, Alpine, …) on a rooted Android device — without the seccomp crashes that plague tools doing chroot in the Termux app process, without the SELinux wall that blocks an app from reaching a root socket, and (since v0.5.0) with the container fenced off from the host kernel's dangerous knobs.
-
-> 📚 **[Documentation](https://developer-lfierro743.github.io/apatch-chroot/docs/)** · **[LXQt setup](https://developer-lfierro743.github.io/apatch-chroot/docs/desktop.html)** · [Markdown source](docs/index.md)
+> 📚 **[Documentation](https://developer-lfierro743.github.io/apatch-chroot/docs/)** · **[What is UML?](docs/uml.md)** · **[LXQt setup](https://developer-lfierro743.github.io/apatch-chroot/docs/desktop.html)** · [Markdown source](docs/index.md)
 >
-> ⚠️ This runs a **root daemon** — read [SECURITY.md](SECURITY.md) before installing. Contributing? See [CONTRIBUTING.md](CONTRIBUTING.md).
+> ⚠️ The APatch module starts a **root daemon** for chroot. Read [SECURITY.md](SECURITY.md) before installing. Contributing? See [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## Which one should I use?
+
+| | APatch Chroot (stable) | APatch Linux (UML preview) |
+|---|---|---|
+| Use it when | You want a shell or desktop in an existing chroot. | You want to boot Ubuntu with its own Linux kernel and init. |
+| Ubuntu lives in | `/data/apatch-chroot/containers/ubuntu/rootfs` | `~/uml/ubuntu.ext4` in Termux by default. |
+| First command | `apatch-chroot login ubuntu` | `apatch-linux uml status` checks your kit without booting it. |
+| Get it | [Latest stable release](https://github.com/Developer-lfierro743/apatch-chroot/releases/latest) | [Manual RC2 prerelease](https://github.com/Developer-lfierro743/apatch-chroot/releases/tag/v0.6.0-rc.2) · [Download `apatch-linux.zip`](https://github.com/Developer-lfierro743/apatch-chroot/releases/download/v0.6.0-rc.2/apatch-linux.zip) |
+
+The preview keeps the chroot backend and the `apatch-chroot` command. Your
+chroot and UML disk are separate: there's nothing to migrate, and the ZIP
+doesn't include or replace your `~/uml` kit. See the [UML guide](docs/uml.md)
+for what each file does and how to boot Ubuntu read-only or normally.
 
 ---
 
@@ -56,8 +71,9 @@ The CLI never touches the root core's socket directly (SELinux denies that). All
 - A rooted Android device with **APatch** (Magisk/KernelSU work too, with path tweaks)
 - **Termux** (F-Droid build recommended)
 - **arm64 Android**. Box64 is optional for x86_64 software inside the guest.
-- Python 3.10+ in Termux for the broker and privileged backend. The CLI itself
-  is a compiled Go binary; no Go installation is needed to run a module ZIP.
+- Python 3.10+ in Termux for the broker and privileged backend. Current source
+  builds and the APatch Linux preview use a compiled Go CLI; Go is not needed
+  to run a release ZIP.
 
 ## Install
 
