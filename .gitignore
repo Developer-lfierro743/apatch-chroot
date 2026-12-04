@@ -7,3 +7,4 @@ daemon.log
 .DS_Store
 test_*.py
 !test_broker.py
+!test_packaging.py

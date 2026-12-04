@@ -132,23 +132,47 @@ class InstallerTests(unittest.TestCase):
                 p.mkdir(parents=True)
             runtime = prefix / "bin" / "apatch-chroot"
             runtime.write_bytes(b"old launcher")
-            (source / "client" / "apatch-chroot").write_bytes(b"ELF fixture")
+            native = b'#!/bin/sh\nprintf "%s\\n" "$@"\n'
+            (source / "client" / "apatch-linux").write_bytes(native)
             (source / "daemon" / "broker.py").write_bytes(b"# broker fixture\n")
             (source / "scripts" / "setup-desktop.sh").write_bytes(b"#!/bin/sh\n")
             rootfs = root / "ubuntu"
             rootfs.mkdir()
             marker = rootfs / "marker"
-            marker.write_bytes(b"existing ubuntu data")
-            # The old launcher is still readable from its original inode.
+            marker.write_bytes(b"existing chroot Ubuntu data")
+            home = root / "home"
+            kit = home / "uml"
+            kit.mkdir(parents=True)
+            assets = {"linux", "stub_exe", "umnet", "passt", "SHA256SUMS"}
+            personal = {"initramfs-alpine.cpio.gz", "ubuntu.ext4", "ubuntu-base-24.04.4-base-arm64.tar.gz", "RUN.md", "mconsole.py"}
+            for name in assets | personal:
+                (kit / name).write_bytes(f"personal file: {name}".encode())
+
+            def kit_snapshot():
+                return {p.name: (p.stat().st_ino, p.stat().st_mtime_ns, p.read_bytes()) for p in kit.iterdir()}
+
+            original_kit = kit_snapshot()
+            # Ignore even an incomplete runtime tree left by an older preview.
+            (source / "uml").mkdir()
+            (source / "uml" / "linux").write_text("unused")
+            # Replacing the alias leaves an open old launcher readable and a
+            # v0.5.x rollback can overwrite the alias without hurting the ELF.
             with runtime.open("rb") as old:
                 p = subprocess.run(
                     ["sh", str(ROOT / "module" / "install-client.sh"), str(source), str(prefix)],
-                    check=True, capture_output=True, timeout=3,
+                    check=True, capture_output=True, timeout=3, env={**os.environ, "HOME": str(home)},
                 )
-                self.assertIn(b"client installed", p.stdout)
+                self.assertIn(b"apatch-linux: client installed", p.stdout)
                 self.assertEqual(old.read(), b"old launcher")
-            self.assertEqual(runtime.read_bytes(), b"ELF fixture")
-            self.assertEqual(runtime.stat().st_mode & 0o777, 0o755)
+            primary = prefix / "bin" / "apatch-linux"
+            self.assertEqual(primary.read_bytes(), native)
+            self.assertEqual(primary.stat().st_mode & 0o777, 0o755)
+            alias = subprocess.run(["sh", str(runtime), "login", "ubuntu"], check=True, capture_output=True, timeout=3)
+            self.assertEqual(alias.stdout, b"login\nubuntu\n")
+            runtime.write_bytes(b"rollback launcher")
+            self.assertEqual(primary.read_bytes(), native)
             self.assertEqual((prefix / "lib/apatch-chroot/broker.py").read_bytes(), b"# broker fixture\n")
             self.assertTrue(os.access(prefix / "bin/setup-desktop.sh", os.X_OK))
-            self.assertEqual(marker.read_bytes(), b"existing ubuntu data")
+            self.assertFalse((prefix / "lib/apatch-linux").exists())
+            self.assertEqual(marker.read_bytes(), b"existing chroot Ubuntu data")
+            self.assertEqual(kit_snapshot(), original_kit)

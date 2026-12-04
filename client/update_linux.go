@@ -120,28 +120,50 @@ func (u updater) get(ctx context.Context, url string) (*http.Response, error) {
 func (u updater) latest(ctx context.Context) (release, error) {
 	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
-	var rel release
+	var payload struct {
+		release
+		Draft      bool `json:"draft"`
+		Prerelease bool `json:"prerelease"`
+	}
 	resp, err := u.get(ctx, u.api)
 	if err != nil {
-		return rel, err
+		return release{}, err
 	}
 	defer resp.Body.Close()
-	err = json.NewDecoder(io.LimitReader(resp.Body, 2<<20)).Decode(&rel)
-	return rel, err
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 2<<20)).Decode(&payload); err != nil {
+		return release{}, err
+	}
+	// GitHub's /releases/latest normally excludes both. Fail closed if a
+	// non-stable release is ever returned, even with a stable-looking tag.
+	if payload.Draft || payload.Prerelease {
+		return release{}, nil
+	}
+	return payload.release, nil
 }
 
-var digits = regexp.MustCompile(`[0-9]+`)
+var versionTag = regexp.MustCompile(`^v?([0-9]+(\.[0-9]+){2,3})(-rc\.[1-9][0-9]*)?$`)
 
-func versionParts(tag string) [4]uint64 {
-	var parts [4]uint64
-	for i, n := range digits.FindAllString(tag, len(parts)) {
-		parts[i], _ = strconv.ParseUint(n, 10, 64)
+func parseTag(tag string) (parts [4]uint64, rc, ok bool) {
+	m := versionTag.FindStringSubmatch(tag)
+	if m == nil {
+		return parts, false, false
 	}
-	return parts
+	for i, n := range strings.Split(m[1], ".") {
+		value, err := strconv.ParseUint(n, 10, 64)
+		if err != nil {
+			return [4]uint64{}, false, false
+		}
+		parts[i] = value
+	}
+	return parts, m[3] != "", true
 }
 
 func updateKind(current, latest string) string {
-	c, l := versionParts(current), versionParts(latest)
+	c, currentRC, currentOK := parseTag(current)
+	l, latestRC, latestOK := parseTag(latest)
+	if !latestOK || latestRC || (!currentOK && current != "dev") {
+		return ""
+	}
 	for i := range c {
 		if l[i] < c[i] {
 			return ""
@@ -149,6 +171,9 @@ func updateKind(current, latest string) string {
 		if l[i] > c[i] {
 			return [...]string{"MAJOR", "minor", "patch", "subpatch"}[i]
 		}
+	}
+	if currentRC {
+		return "stable" // same numeric version, but the final build supersedes the RC
 	}
 	return ""
 }
@@ -175,16 +200,19 @@ func (a cli) update(ctx context.Context, download bool) int {
 		return 0
 	}
 	kind := updateKind(version, rel.Tag)
-	if download {
-		if kind == "" {
-			fmt.Fprintf(w, "you're already on the latest (%s).\n", version)
-			return 0
-		}
-		return a.downloadUpdate(ctx, rel)
-	}
 	if kind == "" {
-		fmt.Fprintf(w, "latest:    %s  — you're up to date.\n", rel.Tag)
+		_, installedRC, _ := parseTag(version)
+		if installedRC {
+			fmt.Fprintf(w, "no newer stable release (latest stable: %s).\n", rel.Tag)
+		} else if download {
+			fmt.Fprintf(w, "you're already on the latest (%s).\n", version)
+		} else {
+			fmt.Fprintf(w, "latest:    %s  — you're up to date.\n", rel.Tag)
+		}
 		return 0
+	}
+	if download {
+		return a.downloadUpdate(ctx, rel)
 	}
 	fmt.Fprintf(w, "latest:    %s  ← %s UPDATE AVAILABLE\n", rel.Tag, kind)
 	if url := rel.zipURL(); url != "" {

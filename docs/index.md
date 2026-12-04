@@ -5,25 +5,24 @@ layout: home
 permalink: /docs/
 ---
 
-# APatch Chroot
+# APatch Linux
 
-Run Ubuntu, Debian, or Alpine on rooted Android. The stable chroot backend
-shares Android's kernel and uses private mounts and an optional service
-supervisor. The APatch Linux preview adds a separate way to boot Ubuntu:
-**User-Mode Linux (UML)** runs its own kernel from Termux.
+Run Linux on Android with either **chroot** (existing APatch containers) or
+**User-Mode Linux** (an unprivileged guest with its own kernel). Both backends
+use the `apatch-linux` command; `apatch-chroot` stays available for compatibility.
 
-For chroot, a **privileged APatch daemon** performs the mounts and a
-**Termux-uid broker** relays requests. This keeps privileged syscalls out of
-the Termux app and gives it a socket that SELinux lets it reach.
+Chroot uses the privileged APatch daemon and Termux broker. UML boots directly
+from Termux. You can try the SMP kit without installing the APatch module.
 
 ## Start here
 
 - **[Architecture](architecture.md)** — how the chroot daemon, broker, and CLI fit together.
-- **[Safety](safety.md)** — how chroot mount and audio isolation protects Android, and what it doesn't isolate.
-- **[User-Mode Linux (UML)](uml.md)** — what UML runs, how it differs from chroot, and how to boot your existing Ubuntu disk with the RC2 preview.
+- **[Safety](safety.md)** — what chroot mount and audio isolation does and doesn't protect.
 
 ## Topics
 
+- **[UML](uml.md)** — boot a pre-existing `~/uml/ubuntu.ext4` disk with its own Linux kernel.
+- **[SMP and trial boots](uml-smp.md)** — try the RC3 kernel with two CPUs without writing to that disk.
 - **[Services](services.md)** — mini-systemd init, the `systemctl` shim, managing services from the host.
 - **[Display](display.md)** — GUI apps via Termux:X11 (`--shared-display`).
 - **[LXQt desktop](desktop.md)** — run a lean desktop with private D-Bus and a RAM startup check.
@@ -33,8 +32,6 @@ the Termux app and gives it a socket that SELinux lets it reach.
 - **[Protocol](protocol.md)** — the wire protocol between client, broker, and core.
 
 ## Quick reference
-
-For the chroot backend:
 
 ```sh
 apatch-chroot info                      # device capabilities
@@ -46,21 +43,22 @@ apatch-chroot service ubuntu start sshd # manage services from host
 apatch-chroot convert ubuntu --move     # import from chroot-distro (no copy)
 apatch-chroot desktop ubuntu --check    # LXQt preflight (v0.5.6+)
 apatch-chroot --help                    # all commands
+apatch-linux uml status                 # show detected UML kernel and disk (RC3)
+apatch-linux uml boot --trial           # run Ubuntu with throwaway disk writes (RC3)
 ```
 
-## Requirements
+## Chroot requirements
 
 - Rooted Android (APatch, or Magisk/KernelSU with path tweaks)
 - Termux (F-Droid build recommended)
 - Python 3.10+ in Termux for the broker and core daemon
 - arm64 Android (x86_64 guest software is opt-in via [Box64](box64.md))
 
-Go is needed only for source builds. For the separate UML runtime and Ubuntu
-disk requirements, see the [UML guide](uml.md).
+The Go CLI is bundled in the module; Go is only needed for source builds.
 
 ## Get it
 
-- **Stable chroot:** Flash `apatch-chroot.zip` from the [latest stable release](https://github.com/Developer-lfierro743/apatch-chroot/releases/latest) in APatch → Modules → Install from storage, then reboot.
-- **UML preview:** [APatch Linux `v0.6.0-rc.2`](https://github.com/Developer-lfierro743/apatch-chroot/releases/tag/v0.6.0-rc.2) is a manual prerelease, not a stable-channel update.
+- **Stable chroot:** get `apatch-chroot.zip` from the [latest stable release](https://github.com/Developer-lfierro743/apatch-chroot/releases/latest).
+- **UML preview:** [APatch Linux `v0.6.0-rc.3`](https://github.com/Developer-lfierro743/apatch-chroot/releases/tag/v0.6.0-rc.3) is a manual prerelease. Follow the [standalone Termux instructions](uml-smp.md) to try the new kernel. Flash the preview module only if you want the APatch chroot backend too.
 
 > ⚠️ This runs a **root daemon** — read the [safety notes](safety.md) before installing.

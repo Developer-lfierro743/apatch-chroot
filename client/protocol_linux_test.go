@@ -153,7 +153,7 @@ func TestMidRequestSocketResetIsReportedWithoutRetry(t *testing.T) {
 		return err
 	})
 	code, out, stderr := invoke(t, path, nil, "login", "ubuntu")
-	if code != 1 || out != "" || !strings.Contains(stderr, "connection reset by peer") || !strings.Contains(stderr, "apatch-chroot ping") {
+	if code != 1 || out != "" || !strings.Contains(stderr, "connection reset by peer") || !strings.Contains(stderr, program+" ping") {
 		t.Fatalf("code=%d out=%q stderr=%q", code, out, stderr)
 	}
 }

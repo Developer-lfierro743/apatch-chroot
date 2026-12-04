@@ -1,31 +1,28 @@
-# APatch Chroot
+# APatch Linux
 
-Run Ubuntu, Debian, or Alpine on rooted Android. **APatch Chroot** runs Linux
-programs on Android's kernel, using a privileged APatch daemon and a Termux
-broker. The **APatch Linux preview** also lets you boot Ubuntu with its own
-kernel through User-Mode Linux (UML).
+One Android CLI with two ways to run Linux:
 
-> 📚 **[Documentation](https://developer-lfierro743.github.io/apatch-chroot/docs/)** · **[What is UML?](docs/uml.md)** · **[LXQt setup](https://developer-lfierro743.github.io/apatch-chroot/docs/desktop.html)** · [Markdown source](docs/index.md)
+| Backend | Example | What it runs |
+|---|---|---|
+| **Chroot** | `apatch-chroot login ubuntu` | Linux containers through the APatch root daemon and Termux broker. [Stable release](https://github.com/Developer-lfierro743/apatch-chroot/releases/latest) |
+| **UML** | `apatch-linux uml boot --trial` | Ubuntu on its own ARM64 Linux kernel, started from regular Termux. [Manual RC3 prerelease](https://github.com/Developer-lfierro743/apatch-chroot/releases/tag/v0.6.0-rc.3) |
+
+**New in RC3: a two-CPU Ubuntu trial.** The optional ARM64 SMP kit goes in
+`~/uml-smp`, next to your old kit. You don't have to wipe a damn thing to try
+the new kernel. `uml boot --trial` starts systemd with temporary disk writes;
+your `~/uml/ubuntu.ext4` stays read-only. See the [SMP quick start](docs/uml-smp.md).
+You don't need to flash APatch for the standalone kit.
+
+The preview module keeps the `apatch-chroot` alias, the same module ID, and
+the stable updater. A chroot named `ubuntu` is not the `~/uml/ubuntu.ext4` VM.
+
+> 📚 **[Documentation](https://developer-lfierro743.github.io/apatch-chroot/docs/)** · **[LXQt setup](https://developer-lfierro743.github.io/apatch-chroot/docs/desktop.html)** · [Markdown source](docs/index.md)
 >
 > ⚠️ The APatch module starts a **root daemon** for chroot. Read [SECURITY.md](SECURITY.md) before installing. Contributing? See [CONTRIBUTING.md](CONTRIBUTING.md).
 
-## Which one should I use?
-
-| | APatch Chroot (stable) | APatch Linux (UML preview) |
-|---|---|---|
-| Use it when | You want a shell or desktop in an existing chroot. | You want to boot Ubuntu with its own Linux kernel and init. |
-| Ubuntu lives in | `/data/apatch-chroot/containers/ubuntu/rootfs` | `~/uml/ubuntu.ext4` in Termux by default. |
-| First command | `apatch-chroot login ubuntu` | `apatch-linux uml status` checks your kit without booting it. |
-| Get it | [Latest stable release](https://github.com/Developer-lfierro743/apatch-chroot/releases/latest) | [Manual RC2 prerelease](https://github.com/Developer-lfierro743/apatch-chroot/releases/tag/v0.6.0-rc.2) · [Download `apatch-linux.zip`](https://github.com/Developer-lfierro743/apatch-chroot/releases/download/v0.6.0-rc.2/apatch-linux.zip) |
-
-The preview keeps the chroot backend and the `apatch-chroot` command. Your
-chroot and UML disk are separate: there's nothing to migrate, and the ZIP
-doesn't include or replace your `~/uml` kit. See the [UML guide](docs/uml.md)
-for what each file does and how to boot Ubuntu read-only or normally.
-
 ---
 
-## Why this exists
+## Why the chroot backend uses a daemon
 
 Two Android walls stop every naive approach:
 
@@ -41,7 +38,7 @@ libc: Fatal signal 31 (SIGSYS), code 1 (SYS_SECCOMP), syscall 159 ...
 avc: denied { write } scontext=untrusted_app_27 tcontext=shell_data_file tclass=sock_file
 ```
 
-**APatch Chroot solves both with two processes:**
+**The chroot backend solves both with two processes:**
 
 - A **privileged core daemon** runs as root at boot (outside the app seccomp filter) and performs every `chroot`/`mount`/`openpty`.
 - A **broker** runs as the *Termux uid* and owns an `app_data_file` socket the CLI can reach. The core *dials* the broker (root → app_data_file is allowed) and the broker relays bytes to the CLI.
@@ -66,34 +63,47 @@ The CLI never touches the root core's socket directly (SELinux denies that). All
 - **`apatch-chroot ports`** — shows the phone's LAN IP and every listening port, so a webapp inside the container is reachable from your LAN with zero forwarding.
 - **Fixed: `--init` staging** — the init supervisor + systemctl shim were silently never installed in earlier releases (staged after `chroot`, where the daemon dir is invisible). Now staged before, and covered by 11 unit tests.
 
-## Requirements
+## Chroot requirements
 
 - A rooted Android device with **APatch** (Magisk/KernelSU work too, with path tweaks)
 - **Termux** (F-Droid build recommended)
 - **arm64 Android**. Box64 is optional for x86_64 software inside the guest.
-- Python 3.10+ in Termux for the broker and privileged backend. Current source
-  builds and the APatch Linux preview use a compiled Go CLI; Go is not needed
-  to run a release ZIP.
+- Python 3.10+ in Termux for the broker and privileged backend. The CLI itself
+  is a compiled Go binary; no Go installation is needed to run a module ZIP.
 
 ## Install
 
+For UML alone, use the [standalone Termux kit](docs/uml-smp.md). The stable
+chroot release still uses `apatch-chroot.zip`; `apatch-linux.zip` is the RC3
+module for manually trying the preview.
+
 ### 1. Build the module zip
 
-For a source build, install Go 1.22+, Bash, `zip`, and `unzip` on Linux or in
-Termux. The build targets Android arm64 and does not require the NDK.
+For a source build, install Go 1.22+, Bash, coreutils, `zip`, and `unzip` on
+Linux or in Termux. The build targets Android arm64 and doesn't require the NDK.
 
 ```sh
-bash build.sh       # → apatch-chroot.zip
+bash build.sh                               # → apatch-linux.zip
+bash install.sh --check apatch-linux.zip     # read-only archive layout check
 ```
+
+The module contains no UML runtime or guest data. It can use the existing
+`~/uml` kit or the optional SMP kit. Choose a new build ZIP path outside `~/uml`;
+the builder won't replace existing files. Use a filesystem that supports
+hard links (for example, Termux home rather than shared Android storage).
 
 ### 2. Flash in APatch
 
-**APatch → Modules → Install from storage**, pick `apatch-chroot.zip`, reboot.
+**APatch → Modules → Install from storage**, pick `apatch-linux.zip`, reboot.
 When upgrading an existing APatch Chroot install, use the same module ID;
 **do not reinstall or convert your Ubuntu container.** The installer replaces
 runtime files, not `/data/apatch-chroot/containers/` or guest settings.
 
-Releases are also attached to [GitHub Releases](https://github.com/Developer-lfierro743/apatch-chroot/releases) — the module's built-in updater (`updateJson`) checks `releases/latest/download/apatch-chroot.zip`, so future upgrades are one tap from the APatch app.
+[GitHub Releases](https://github.com/Developer-lfierro743/apatch-chroot/releases)
+keeps older ZIPs under the `apatch-chroot.zip` name. The APatch stable update
+feed is unchanged; installing an APatch Linux preview is a manual choice.
+The layout checker recognizes both compiled-client layouts. It does not
+install anything or verify an archive's publisher.
 
 ### 3. Verify (wait ~30-60s after boot for the daemon)
 
@@ -397,9 +407,13 @@ on-device harnesses. Do not run them as part of the offline suite.
 
 ## Release status
 
-- **Unreleased Go CLI:** tested with local Unix sockets and a real PTY, and
-  packaged for Android arm64. Login from a regular Termux shell on a flashed
-  module has not been verified yet.
+- **RC3 UML preview:** the SMP kernel booted disposable Ubuntu 24.04.4 with
+  systemd and two CPUs, resumed from idle, and stopped cleanly. RC3 targets
+  a normal Ubuntu trial without writes to the backing disk. A full RC3 boot
+  from the Termux app sandbox, a flashed upgrade, and guest networking have
+  not been verified. See the [test details and limits](docs/uml-smp.md).
+- **Go chroot CLI:** tested with local Unix sockets and a real PTY. Login from
+  a regular Termux shell on a flashed preview remains unverified.
 - **Verified live on-device in earlier releases:** core daemon, broker, watchdog, OCI `install`, `exec`/`clone`/`push`/`pull`, mount isolation, `login` (bash -l), hardening banner + capability drops, `ports`.
 - **Unit-verified (11/11 green):** the Python systemctl — unit parsing, Environment/EnvironmentFile, dependency order + cycle handling, enable/disable symlink round-trip, degraded status, live process start/stop, control-socket round trip.
 - **New in v0.5.1, pending the live pass:** the full `--init` boot (unit-file services running under the Python supervisor) — flash v0.5.1, reboot, then `login <name> --init` → `systemctl list-units`.
