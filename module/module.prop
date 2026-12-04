@@ -1,7 +1,7 @@
 id=apatch_chroot
 name=APatch Linux
-version=v0.6.0-rc.2
-versionCode=23
+version=v0.6.0-rc.3
+versionCode=24
 author=Developer-lfierro743
 description=Run Linux on Android with APatch chroot containers or an unprivileged ARM64 User-Mode Linux guest. Existing chroot containers, OCI installs, private mounts, storage and display options, guest services, and optional box64 keep working.
 updateJson=https://raw.githubusercontent.com/Developer-lfierro743/apatch-chroot/update/apatch-chroot-update.json

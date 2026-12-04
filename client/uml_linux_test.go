@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -41,7 +42,7 @@ func TestUMLAlpineUsesExistingHomeKitAndNeverAttachesDisk(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	boot, err := p.bootSpec(o)
+	boot, err := p.bootSpec(o, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -74,7 +75,7 @@ func TestUMLBootDefaultsToFullUbuntuWithoutAlpine(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		got, err := p.bootSpec(o)
+		got, err := p.bootSpec(o, "")
 		if err != nil || !reflect.DeepEqual(got, want) {
 			t.Fatalf("%v: boot = %+v, %v; want %+v", args, got, err, want)
 		}
@@ -83,11 +84,11 @@ func TestUMLBootDefaultsToFullUbuntuWithoutAlpine(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := p.bootSpec(readOnly)
+	got, err := p.bootSpec(readOnly, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, arg := range []string{"mem=256M", "ubd0r=" + disk, "ro", "init=/bin/bash", "con0=fd:0,fd:1"} {
+	for _, arg := range []string{"mem=256M", "ubd0r=" + disk, "ro", "init=/bin/bash", "con0=fd:0,fd:1", "rootflags=noload"} {
 		if !slices.Contains(got.args, arg) {
 			t.Errorf("read-only boot is missing %q: %v", arg, got.args)
 		}
@@ -111,7 +112,7 @@ func TestUMLUbuntuUsesExistingHomeDiskEvenWithExplicitKit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	boot, err := p.bootSpec(o)
+	boot, err := p.bootSpec(o, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -130,6 +131,129 @@ func TestUMLUbuntuUsesExistingHomeDiskEvenWithExplicitKit(t *testing.T) {
 	}
 }
 
+func TestUMLPrefersInstalledSMPKitWithoutChangingGuestDisk(t *testing.T) {
+	p := umlPaths{home: t.TempDir()}
+	legacy := filepath.Join(p.home, "uml")
+	fixtureKit(t, legacy)
+	disk := filepath.Join(legacy, "ubuntu.ext4")
+	image := make([]byte, 2048)
+	copy(image[1080:], []byte{0x53, 0xef})
+	writeUMLFixture(t, disk, image, 0600)
+	kit := filepath.Join(p.home, "uml-smp")
+	writeUMLFixture(t, filepath.Join(kit, "linux-bionic"), []byte("kernel"), 0700)
+	writeUMLFixture(t, filepath.Join(kit, "stub_exe_bionic"), []byte("stub"), 0700)
+	writeUMLFixture(t, filepath.Join(kit, "um-arm64-smp.config"), []byte("CONFIG_SMP=y\nCONFIG_NR_CPUS=16\n"), 0600)
+
+	for _, tt := range []struct {
+		flags []string
+		cpus  string
+	}{
+		{nil, fmt.Sprintf("ncpus=%d", min(2, runtime.NumCPU()))},
+		{[]string{"--cpus", "1"}, "ncpus=1"},
+		{[]string{"--kit", kit, "--cpus", "4"}, "ncpus=4"},
+	} {
+		o, err := parseUML(append([]string{"boot", "--read-only"}, tt.flags...))
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := p.bootSpec(o, "")
+		if err != nil || got.binary != filepath.Join(kit, "linux-bionic") || got.disk != disk {
+			t.Fatalf("SMP boot used the wrong kernel or disk: %+v, %v", got, err)
+		}
+		for _, arg := range []string{"stub_exe=" + filepath.Join(kit, "stub_exe_bionic"), "seccomp=on", tt.cpus, "ubd0r=" + disk, "rootflags=noload"} {
+			if !slices.Contains(got.args, arg) {
+				t.Errorf("SMP boot is missing %q: %v", arg, got.args)
+			}
+		}
+	}
+
+	o, err := parseUML([]string{"boot", "--kit", legacy})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rollback, err := p.bootSpec(o, "")
+	if err != nil || rollback.binary != filepath.Join(legacy, "linux") || slices.Contains(rollback.args, "seccomp=on") {
+		t.Fatalf("legacy rollback changed: %+v, %v", rollback, err)
+	}
+}
+
+func TestUMLRejectsPartialSMPKitWithoutMixingBinaries(t *testing.T) {
+	p := umlPaths{home: t.TempDir()}
+	fixtureKit(t, filepath.Join(p.home, "uml"))
+	kit := filepath.Join(p.home, "uml-smp")
+	writeUMLFixture(t, filepath.Join(kit, "linux-bionic"), []byte("kernel"), 0700)
+	writeUMLFixture(t, filepath.Join(kit, "stub_exe"), []byte("wrong stub"), 0700)
+	o, err := parseUML([]string{"boot"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.bootSpec(o, ""); err == nil || !strings.Contains(err.Error(), "stub_exe_bionic") {
+		t.Fatalf("expected an incomplete SMP kit error, got %v", err)
+	}
+}
+
+func TestUMLTrialIsASystemdBootAndRejectsReadOnlyCombination(t *testing.T) {
+	got, err := parseUML([]string{"boot", "ubuntu", "--trial"})
+	if err != nil || got.init != "/sbin/init" || got.readOnly {
+		t.Fatalf("trial must boot systemd, not the read-only recovery shell: %+v, %v", got, err)
+	}
+	for _, args := range [][]string{
+		{"boot", "--trial", "--read-only"},
+		{"boot", "--trial", "--init", "/bin/bash"},
+		{"boot", "alpine", "--trial"},
+	} {
+		if _, err := parseUML(args); err == nil {
+			t.Errorf("accepted incompatible trial options: %v", args)
+		}
+	}
+}
+
+func TestUMLTrialUsesPrivateOverlayAndLeavesBackingUntouched(t *testing.T) {
+	p := umlPaths{home: t.TempDir()}
+	original := filepath.Join(p.home, "uml")
+	fixtureKit(t, original)
+	disk := filepath.Join(original, "ubuntu.ext4")
+	image := make([]byte, 2048)
+	copy(image[1080:], []byte{0x53, 0xef})
+	writeUMLFixture(t, disk, image, 0600)
+	o, err := parseUML([]string{"boot", "--trial"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	scratch := t.TempDir()
+	overlay := filepath.Join(scratch, "ubuntu.cow")
+	got, err := p.bootSpec(o, scratch)
+	if err != nil || got.disk != disk {
+		t.Fatalf("trial used wrong backing image: %+v, %v", got, err)
+	}
+	for _, arg := range []string{"ubd0=" + overlay + "," + disk, "rw", "init=/sbin/init"} {
+		if !slices.Contains(got.args, arg) {
+			t.Errorf("trial plan is missing %q: %v", arg, got.args)
+		}
+	}
+	if slices.Contains(got.args, "ubd0="+disk) || slices.Contains(got.args, "rootflags=noload") {
+		t.Fatalf("not a normal systemd boot over an overlay: %v", got.args)
+	}
+	if _, err := p.bootSpec(o, ""); err == nil {
+		t.Fatal("trial boot fell back to the disk without private scratch")
+	}
+	for _, sep := range []string{",", ":"} {
+		if _, err := p.bootSpec(o, scratch+sep+"bad"); err == nil {
+			t.Errorf("accepted %q UBD separator in overlay path", sep)
+		}
+	}
+	if _, err := os.Lstat(overlay); !os.IsNotExist(err) {
+		t.Fatalf("preflight wrote the trial overlay: %v", err)
+	}
+	writeUMLFixture(t, overlay, []byte("existing"), 0600)
+	if _, err := p.bootSpec(o, scratch); err == nil || !strings.Contains(err.Error(), "already exists") {
+		t.Fatalf("accepted an existing overlay: %v", err)
+	}
+	if backing, err := os.ReadFile(disk); err != nil || !bytes.Equal(backing, image) {
+		t.Fatalf("trial preflight changed the backing image: %v", err)
+	}
+}
+
 func TestUMLRejectsMissingAndInvalidImages(t *testing.T) {
 	p := umlPaths{home: t.TempDir()}
 	fixtureKit(t, filepath.Join(p.home, "uml"))
@@ -139,19 +263,19 @@ func TestUMLRejectsMissingAndInvalidImages(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := p.bootSpec(o); err == nil || !strings.Contains(err.Error(), "ubuntu.ext4") {
+	if _, err := p.bootSpec(o, ""); err == nil || !strings.Contains(err.Error(), "ubuntu.ext4") {
 		t.Fatalf("missing disk: %v", err)
 	}
 	o.disk = filepath.Join(p.home, "raw.ext4")
 	writeUMLFixture(t, o.disk, []byte("invalid"), 0600)
-	if _, err := p.bootSpec(o); err == nil || !strings.Contains(err.Error(), "not a raw ext4") {
+	if _, err := p.bootSpec(o, ""); err == nil || !strings.Contains(err.Error(), "not a raw ext4") {
 		t.Fatalf("invalid disk: %v", err)
 	}
 	o.disk = filepath.Join(p.home, "ambiguous,raw.ext4")
-	if _, err := p.bootSpec(o); err == nil || !strings.Contains(err.Error(), "commas") {
+	if _, err := p.bootSpec(o, ""); err == nil || !strings.Contains(err.Error(), "commas") {
 		t.Fatalf("ambiguous path: %v", err)
 	}
-	for _, args := range [][]string{{"boot", "alpine", "--disk", o.disk}, {"boot", "alpine", "--memory", "8G"}, {"boot", "alpine", "--memory", "1M"}, {"boot", "none"}, {"status", "--network"}} {
+	for _, args := range [][]string{{"boot", "alpine", "--disk", o.disk}, {"boot", "alpine", "--memory", "8G"}, {"boot", "alpine", "--memory", "1M"}, {"boot", "none"}, {"status", "--network"}, {"boot", "--cpus", "-1"}, {"boot", "--cpus", "17"}} {
 		if _, err := parseUML(args); err == nil {
 			t.Errorf("accepted invalid command %v", args)
 		}

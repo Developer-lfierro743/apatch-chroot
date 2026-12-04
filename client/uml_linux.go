@@ -18,7 +18,9 @@ import (
 	"unsafe"
 )
 
-const umlUsage = "uml status [--kit DIR] | uml boot [ubuntu|alpine] [--kit DIR] [--memory SIZE] [--network] [--disk FILE] [--read-only] [--init /PATH]"
+const umlUsage = "uml status [--kit DIR] | uml boot [ubuntu|alpine] [--kit DIR] [--cpus N] [--memory SIZE] [--network] [--disk FILE] [--trial | --read-only] [--init /PATH]"
+
+const umlCPULimit = 16
 
 var umlInventory = []string{
 	"linux", "stub_exe", "initramfs-alpine.cpio.gz", "umnet", "passt", "ubuntu.ext4",
@@ -27,11 +29,16 @@ var umlInventory = []string{
 
 type umlOptions struct {
 	verb, guest, kit, disk, init string
-	memoryMiB                    int
-	network, readOnly            bool
+	memoryMiB, cpus              int
+	network, readOnly, trial     bool
 }
 
 type umlPaths struct{ home string }
+
+type umlKit struct {
+	dir, kernel, stub string
+	maxCPUs           int // zero for the legacy kit
+}
 
 type umlLaunch struct {
 	binary string
@@ -65,10 +72,12 @@ func parseUML(args []string) (umlOptions, error) {
 			defaultMem = "256M"
 		}
 		flags.StringVar(&mem, "memory", defaultMem, "guest memory in MiB, or sizes like 1G")
+		flags.IntVar(&o.cpus, "cpus", 0, "guest CPUs for the SMP kit (0 uses the default)")
 		flags.BoolVar(&o.network, "network", false, "enable userspace networking via umnet/passt")
 		if o.guest == "ubuntu" {
 			flags.StringVar(&o.disk, "disk", "", "existing ext4 disk (defaults to ~/uml/ubuntu.ext4)")
 			flags.BoolVar(&o.readOnly, "read-only", false, "attach disk read-only")
+			flags.BoolVar(&o.trial, "trial", false, "discard Ubuntu disk writes when the guest exits")
 			flags.StringVar(&o.init, "init", "", "guest init program")
 		}
 	}
@@ -79,6 +88,15 @@ func parseUML(args []string) (umlOptions, error) {
 		return o, usage(umlUsage)
 	}
 	if o.verb == "boot" {
+		if o.trial && o.readOnly {
+			return o, errors.New("--trial and --read-only cannot be combined")
+		}
+		if o.trial && o.init != "" && o.init != "/sbin/init" {
+			return o, errors.New("--trial boots the normal /sbin/init; omit --init")
+		}
+		if o.cpus < 0 || o.cpus > umlCPULimit {
+			return o, fmt.Errorf("--cpus must be between 1 and %d, or 0 for the kit default", umlCPULimit)
+		}
 		mib, err := parseUMLMemory(mem)
 		if err != nil {
 			return o, err
@@ -126,34 +144,104 @@ func regularUMLFile(path string, exec bool) error {
 	return nil
 }
 
-func (p umlPaths) kit(override string) (string, error) {
+func (p umlPaths) kit(override string) (umlKit, error) {
+	smp := false
 	if override == "" {
-		override = filepath.Join(p.home, "uml")
+		candidate := filepath.Join(p.home, "uml-smp")
+		if _, err := os.Lstat(candidate); err == nil {
+			override, smp = candidate, true
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return umlKit{}, err
+		} else {
+			override = filepath.Join(p.home, "uml")
+		}
 	}
 	dir, err := filepath.Abs(override)
 	if err != nil {
-		return "", err
+		return umlKit{}, err
 	}
-	for _, name := range []string{"linux", "stub_exe"} {
-		if err := regularUMLFile(filepath.Join(dir, name), true); err != nil {
-			return "", fmt.Errorf("UML runtime unavailable: %w; select an existing kit with --kit DIR", err)
+	for _, name := range []string{"linux-bionic", "stub_exe_bionic"} {
+		if _, err := os.Lstat(filepath.Join(dir, name)); err == nil {
+			smp = true
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return umlKit{}, err
 		}
 	}
-	return dir, nil
+	kit := umlKit{dir: dir, kernel: "linux", stub: "stub_exe"}
+	if smp {
+		kit.kernel, kit.stub = "linux-bionic", "stub_exe_bionic"
+	}
+	for _, name := range []string{kit.kernel, kit.stub} {
+		if err := regularUMLFile(filepath.Join(dir, name), true); err != nil {
+			return umlKit{}, fmt.Errorf("UML runtime unavailable: %w; select a complete kit with --kit DIR", err)
+		}
+	}
+	if smp {
+		kit.maxCPUs, err = umlSMPMaxCPUs(filepath.Join(dir, "um-arm64-smp.config"))
+		if err != nil {
+			return umlKit{}, fmt.Errorf("UML SMP kit: %w", err)
+		}
+	}
+	return kit, nil
 }
 
-func (p umlPaths) bootSpec(o umlOptions) (umlLaunch, error) {
+func umlSMPMaxCPUs(path string) (int, error) {
+	if err := regularUMLFile(path, false); err != nil {
+		return 0, err
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return 0, err
+	}
+	defer f.Close()
+	s := bufio.NewScanner(io.LimitReader(f, 1<<20))
+	var hasSMP bool
+	var cpus int
+	for s.Scan() {
+		line := s.Text()
+		if line == "CONFIG_SMP=y" {
+			hasSMP = true
+		}
+		if value, ok := strings.CutPrefix(line, "CONFIG_NR_CPUS="); ok {
+			cpus, err = strconv.Atoi(value)
+			if err != nil {
+				return 0, fmt.Errorf("%s: invalid CONFIG_NR_CPUS: %w", path, err)
+			}
+		}
+	}
+	if err := s.Err(); err != nil {
+		return 0, fmt.Errorf("%s: %w", path, err)
+	}
+	if !hasSMP || cpus < 2 {
+		return 0, fmt.Errorf("%s does not describe an SMP kernel", path)
+	}
+	return min(cpus, umlCPULimit), nil
+}
+
+func (p umlPaths) bootSpec(o umlOptions, scratch string) (umlLaunch, error) {
 	kit, err := p.kit(o.kit)
 	if err != nil {
 		return umlLaunch{}, err
 	}
-	if !umlSafePath(kit) {
+	if !umlSafePath(kit.dir) {
 		return umlLaunch{}, errors.New("UML kit path cannot contain spaces, commas, or control characters")
 	}
-	boot := umlLaunch{binary: filepath.Join(kit, "linux"), args: []string{
-		fmt.Sprintf("mem=%dM", o.memoryMiB), "stub_exe=" + filepath.Join(kit, "stub_exe"),
+	boot := umlLaunch{binary: filepath.Join(kit.dir, kit.kernel), args: []string{
+		fmt.Sprintf("mem=%dM", o.memoryMiB), "stub_exe=" + filepath.Join(kit.dir, kit.stub),
 		"panic=-1", "con=null",
 	}}
+	if kit.maxCPUs != 0 {
+		cpus := o.cpus
+		if cpus == 0 {
+			cpus = min(2, runtime.NumCPU())
+		}
+		if cpus > kit.maxCPUs {
+			return umlLaunch{}, fmt.Errorf("--cpus %d exceeds this SMP kit's limit of %d", cpus, kit.maxCPUs)
+		}
+		boot.args = append(boot.args, "seccomp=on", fmt.Sprintf("ncpus=%d", cpus))
+	} else if o.cpus != 0 {
+		return umlLaunch{}, errors.New("--cpus requires an SMP kit; select it with --kit DIR or install it in ~/uml-smp")
+	}
 	if o.guest == "ubuntu" && o.init == "/sbin/init" {
 		// Ubuntu's stock getty listens on tty1. Only one guest console
 		// should read from the Termux terminal.
@@ -162,7 +250,7 @@ func (p umlPaths) bootSpec(o umlOptions) (umlLaunch, error) {
 		boot.args = append(boot.args, "con0=fd:0,fd:1")
 	}
 	if o.guest == "alpine" {
-		path := filepath.Join(kit, "initramfs-alpine.cpio.gz")
+		path := filepath.Join(kit.dir, "initramfs-alpine.cpio.gz")
 		if err := regularUMLFile(path, false); err != nil {
 			return umlLaunch{}, fmt.Errorf("Alpine diagnostics require a local initramfs; use --kit DIR with an Alpine kit: %w", err)
 		}
@@ -187,15 +275,31 @@ func (p umlPaths) bootSpec(o umlOptions) (umlLaunch, error) {
 			}
 			return umlLaunch{}, err
 		}
-		device, mode := "ubd0=", "rw"
-		if o.readOnly {
-			device, mode = "ubd0r=", "ro"
+		device, mode := "ubd0="+disk, "rw"
+		if o.trial {
+			if !filepath.IsAbs(scratch) || !umlSafePath(scratch) || strings.ContainsRune(scratch, ':') {
+				return umlLaunch{}, errors.New("UML trial requires a private scratch directory with a simple absolute path")
+			}
+			overlay := filepath.Join(scratch, "ubuntu.cow")
+			if _, err := os.Lstat(overlay); !errors.Is(err, os.ErrNotExist) {
+				if err == nil {
+					return umlLaunch{}, errors.New("UML trial overlay already exists")
+				}
+				return umlLaunch{}, fmt.Errorf("check UML trial overlay: %w", err)
+			}
+			// UML creates the first file and opens the backing image read-only.
+			device = "ubd0=" + overlay + "," + disk
+		} else if o.readOnly {
+			device, mode = "ubd0r="+disk, "ro"
 		}
 		boot.disk = disk
-		boot.args = append(boot.args, device+disk, "root=/dev/ubda", mode, "init="+o.init)
+		boot.args = append(boot.args, device, "root=/dev/ubda", mode, "init="+o.init)
+		if o.readOnly {
+			boot.args = append(boot.args, "rootflags=noload")
+		}
 	}
 	if o.network {
-		umnet, passt := filepath.Join(kit, "umnet"), filepath.Join(kit, "passt")
+		umnet, passt := filepath.Join(kit.dir, "umnet"), filepath.Join(kit.dir, "passt")
 		for _, exe := range []string{umnet, passt} {
 			if err := regularUMLFile(exe, true); err != nil {
 				return umlLaunch{}, fmt.Errorf("--network: %w", err)
@@ -281,11 +385,17 @@ func showUMLStatus(w io.Writer, p umlPaths, override string) error {
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(w, "UML runtime: %s\nUML guest data: %s\n", kit, filepath.Join(p.home, "uml"))
-	for _, name := range umlInventory {
-		dir := kit
+	fmt.Fprintf(w, "UML runtime: %s\nUML guest data: %s\n", kit.dir, filepath.Join(p.home, "uml"))
+	names := umlInventory
+	if kit.maxCPUs != 0 {
+		fmt.Fprintf(w, "UML profile: SMP (seccomp required, up to %d CPUs)\n", kit.maxCPUs)
+		names = append([]string{kit.kernel, kit.stub, "um-arm64-smp.config"}, umlInventory[2:]...)
+		names = append(names, "KERNEL-SOURCE.txt")
+	}
+	for _, name := range names {
+		dir := kit.dir
 		switch name {
-		case "ubuntu.ext4", "ubuntu-base-24.04.4-base-arm64.tar.gz", "mconsole.py", "RUN.md", "SHA256SUMS":
+		case "ubuntu.ext4", "ubuntu-base-24.04.4-base-arm64.tar.gz", "mconsole.py", "RUN.md":
 			dir = filepath.Join(p.home, "uml")
 		}
 		path := filepath.Join(dir, name)
@@ -304,10 +414,6 @@ func (a cli) bootUML(ctx context.Context, p umlPaths, o umlOptions) (int, error)
 	}
 	if runtime.GOARCH != "arm64" {
 		return 1, errors.New("the UML kit needs an ARM64 Android host")
-	}
-	plan, err := p.bootSpec(o)
-	if err != nil {
-		return 1, err
 	}
 	mem, err := os.Open("/proc/meminfo")
 	if err != nil {
@@ -331,6 +437,10 @@ func (a cli) bootUML(ctx context.Context, p umlPaths, o umlOptions) (int, error)
 		return 1, fmt.Errorf("prepare UML scratch: %w", err)
 	}
 	defer os.RemoveAll(tmp)
+	plan, err := p.bootSpec(o, tmp)
+	if err != nil {
+		return 1, err
+	}
 	cmd := exec.CommandContext(ctx, plan.binary, plan.args...)
 	cmd.Dir, cmd.Stdin, cmd.Stdout, cmd.Stderr = p.home, a.in, a.out, a.err
 	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
@@ -340,7 +450,9 @@ func (a cli) bootUML(ctx context.Context, p umlPaths, o umlOptions) (int, error)
 	fmt.Fprintf(a.err, "Booting UML %s (%d MiB, network: %t).\n", o.guest, o.memoryMiB, o.network)
 	if plan.disk != "" {
 		mode := "read-write"
-		if o.readOnly {
+		if o.trial {
+			mode = "read-only backing image, temporary copy-on-write overlay"
+		} else if o.readOnly {
 			mode = "read-only"
 		}
 		fmt.Fprintf(a.err, "Guest disk: %s (%s); init: %s.\n", plan.disk, mode, o.init)

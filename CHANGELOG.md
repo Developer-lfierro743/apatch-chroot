@@ -4,6 +4,20 @@ Highlights per release. Full notes live in the tagged
 `RELEASE_NOTES_v*.md` files and on the
 [releases page](https://github.com/Developer-lfierro743/apatch-chroot/releases).
 
+## v0.6.0-rc.3 — ARM64 SMP UML trials (versionCode 24)
+
+Manual prerelease. The stable APatch updater is unchanged.
+
+- Add the optional ARM64 SMP kernel and matching bionic stub as a separate
+  `~/uml-smp` runtime. Start with two CPUs and require SECCOMP instead of
+  silently falling back to one CPU; `--cpus` controls the guest CPU count.
+  `--kit "$HOME/uml"` selects the original runtime again. Neither option
+  copies or migrates the Ubuntu disk.
+- `uml boot --trial` boots Ubuntu's normal init with a disposable copy-on-write
+  overlay. The backing image stays read-only and trial writes are discarded.
+- Skip ext4 journal replay on read-only UML recovery boots. Recovery still uses
+  Bash as PID 1 by default; leaving that shell isn't a normal systemd shutdown.
+
 ## v0.6.0-rc.2 — APatch Linux with chroot and UML (versionCode 23)
 
 This source preview is not offered by the stable APatch updater. A live

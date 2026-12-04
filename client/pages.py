@@ -93,16 +93,18 @@ HELP_PAGES = {
     },
     "uml": {
         "usage": "apatch-linux uml status | boot [ubuntu|alpine] [OPTIONS]",
-        "summary": "Run 'apatch-linux uml boot' to start your existing ~/uml/ubuntu.ext4 with Ubuntu's normal init and a separate ARM64 kernel. No chroot daemon or su is needed. Alpine is an explicit diagnostic for kits that already contain its initramfs.",
+        "summary": "Boot an existing Ubuntu disk with its own ARM64 kernel from regular Termux. No chroot daemon or su needed. Start with --trial; an ordinary boot writes to the disk. Alpine is a diagnostic for kits with its initramfs.",
         "options": [
-            ("--kit DIR", "Use a different runtime directory instead of ~/uml. The module doesn't install a kit."),
+            ("--kit DIR", "Select a runtime directory. Default: ~/uml-smp if present, otherwise ~/uml. This does not change the disk."),
+            ("--cpus N", "SMP kit only: set the guest CPU count. Defaults to two on a multi-CPU host."),
             ("--memory SIZE", "Guest RAM, for example 256M or 1G. Defaults: 256M Alpine, 512M Ubuntu."),
             ("--network", "Enable opt-in userspace networking with umnet and passt."),
             ("--disk FILE", "Ubuntu only: use this existing raw ext4 disk instead of ~/uml/ubuntu.ext4."),
-            ("--read-only", "Ubuntu only: attach the disk read-only and start a recovery shell by default."),
-            ("--init /PATH", "Ubuntu only: override guest init (default: /sbin/init, or /bin/bash with --read-only)."),
+            ("--trial", "Ubuntu only: boot /sbin/init on a temporary overlay without writing to the original disk."),
+            ("--read-only", "Ubuntu only: skip journal replay and boot a recovery shell as PID 1. Can't be combined with --trial."),
+            ("--init /PATH", "Ubuntu only: override guest init (default: /sbin/init, or /bin/bash with --read-only). --trial uses /sbin/init."),
         ],
-        "examples": ["apatch-linux uml status", "apatch-linux uml boot", "apatch-linux uml boot --read-only", "apatch-linux uml boot --network"],
+        "examples": ["apatch-linux uml status", "apatch-linux uml boot --trial --cpus 2", "apatch-linux uml boot --read-only", "apatch-linux uml boot --network"],
     },
     "desktop": {
         "usage": "desktop NAME [--check] [--shared-audio] [--user U | --root] [--min-free-mib N]",

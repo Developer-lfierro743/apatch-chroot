@@ -4,18 +4,21 @@ One Android CLI with two ways to run Linux:
 
 | Backend | Example | What it runs |
 |---|---|---|
-| **Chroot** | `apatch-linux chroot login ubuntu` | Existing Linux containers through the APatch root daemon and Termux broker. |
-| **UML** | `apatch-linux uml boot` | Your existing Ubuntu guest on its own ARM64 Linux kernel, without using the chroot daemon. |
+| **Chroot** | `apatch-chroot login ubuntu` | Linux containers through the APatch root daemon and Termux broker. [Stable release](https://github.com/Developer-lfierro743/apatch-chroot/releases/latest) |
+| **UML** | `apatch-linux uml boot --trial` | Ubuntu on its own ARM64 Linux kernel, started from regular Termux. [Manual RC3 prerelease](https://github.com/Developer-lfierro743/apatch-chroot/releases/tag/v0.6.0-rc.3) |
 
-`apatch-chroot` still works as an alias. The module ID, chroot store, and
-stable updater are unchanged. For an existing `~/uml` kit, run
-`apatch-linux uml status` and see the [UML guide](docs/uml.md). Your
-`~/uml/ubuntu.ext4` stays in place and is separate from a chroot named `ubuntu`.
-`uml boot` opens it read-write; use `uml boot --read-only` for a recovery shell.
+**New in RC3: a two-CPU Ubuntu trial.** The optional ARM64 SMP kit goes in
+`~/uml-smp`, next to your old kit. You don't have to wipe a damn thing to try
+the new kernel. `uml boot --trial` starts systemd with temporary disk writes;
+your `~/uml/ubuntu.ext4` stays read-only. See the [SMP quick start](docs/uml-smp.md).
+You don't need to flash APatch for the standalone kit.
+
+The preview module keeps the `apatch-chroot` alias, the same module ID, and
+the stable updater. A chroot named `ubuntu` is not the `~/uml/ubuntu.ext4` VM.
 
 > 📚 **[Documentation](https://developer-lfierro743.github.io/apatch-chroot/docs/)** · **[LXQt setup](https://developer-lfierro743.github.io/apatch-chroot/docs/desktop.html)** · [Markdown source](docs/index.md)
 >
-> ⚠️ This runs a **root daemon** — read [SECURITY.md](SECURITY.md) before installing. Contributing? See [CONTRIBUTING.md](CONTRIBUTING.md).
+> ⚠️ The APatch module starts a **root daemon** for chroot. Read [SECURITY.md](SECURITY.md) before installing. Contributing? See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ---
 
@@ -60,7 +63,7 @@ The CLI never touches the root core's socket directly (SELinux denies that). All
 - **`apatch-chroot ports`** — shows the phone's LAN IP and every listening port, so a webapp inside the container is reachable from your LAN with zero forwarding.
 - **Fixed: `--init` staging** — the init supervisor + systemctl shim were silently never installed in earlier releases (staged after `chroot`, where the daemon dir is invisible). Now staged before, and covered by 11 unit tests.
 
-## Requirements
+## Chroot requirements
 
 - A rooted Android device with **APatch** (Magisk/KernelSU work too, with path tweaks)
 - **Termux** (F-Droid build recommended)
@@ -69,6 +72,10 @@ The CLI never touches the root core's socket directly (SELinux denies that). All
   is a compiled Go binary; no Go installation is needed to run a module ZIP.
 
 ## Install
+
+For UML alone, use the [standalone Termux kit](docs/uml-smp.md). The stable
+chroot release still uses `apatch-chroot.zip`; `apatch-linux.zip` is the RC3
+module for manually trying the preview.
 
 ### 1. Build the module zip
 
@@ -80,8 +87,8 @@ bash build.sh                               # → apatch-linux.zip
 bash install.sh --check apatch-linux.zip     # read-only archive layout check
 ```
 
-The module contains no UML runtime or guest data. It uses your existing
-`~/uml` kit as-is. To rebuild, choose a new output ZIP path outside `~/uml`;
+The module contains no UML runtime or guest data. It can use the existing
+`~/uml` kit or the optional SMP kit. Choose a new build ZIP path outside `~/uml`;
 the builder won't replace existing files. Use a filesystem that supports
 hard links (for example, Termux home rather than shared Android storage).
 
@@ -95,8 +102,8 @@ runtime files, not `/data/apatch-chroot/containers/` or guest settings.
 [GitHub Releases](https://github.com/Developer-lfierro743/apatch-chroot/releases)
 keeps older ZIPs under the `apatch-chroot.zip` name. The APatch stable update
 feed is unchanged; installing an APatch Linux preview is a manual choice.
-The layout checker recognizes both compiled-client layouts used by RC1 and
-RC2. It does not install anything or verify an archive's publisher.
+The layout checker recognizes both compiled-client layouts. It does not
+install anything or verify an archive's publisher.
 
 ### 3. Verify (wait ~30-60s after boot for the daemon)
 
@@ -400,12 +407,11 @@ on-device harnesses. Do not run them as part of the offline suite.
 
 ## Release status
 
-- **APatch Linux preview:** `uml boot` found a disposable Ubuntu 24.04.4
-  image and booted it on Android arm64. The guest ran systemd as PID 1 with
-  cgroup v2, accepted console input, and powered off. `uml boot --read-only`
-  used a recovery shell and left its fixture byte for byte unchanged. These
-  were shell-UID tests, not Termux app-domain tests. The original guest,
-  container engines, networking, and preview installation were not exercised.
+- **RC3 UML preview:** the SMP kernel booted disposable Ubuntu 24.04.4 with
+  systemd and two CPUs, resumed from idle, and stopped cleanly. RC3 targets
+  a normal Ubuntu trial without writes to the backing disk. A full RC3 boot
+  from the Termux app sandbox, a flashed upgrade, and guest networking have
+  not been verified. See the [test details and limits](docs/uml-smp.md).
 - **Go chroot CLI:** tested with local Unix sockets and a real PTY. Login from
   a regular Termux shell on a flashed preview remains unverified.
 - **Verified live on-device in earlier releases:** core daemon, broker, watchdog, OCI `install`, `exec`/`clone`/`push`/`pull`, mount isolation, `login` (bash -l), hardening banner + capability drops, `ports`.

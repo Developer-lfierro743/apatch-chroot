@@ -11,17 +11,18 @@ Run Linux on Android with either **chroot** (existing APatch containers) or
 **User-Mode Linux** (an unprivileged guest with its own kernel). Both backends
 use the `apatch-linux` command; `apatch-chroot` stays available for compatibility.
 
-The chroot backend uses the existing **privileged APatch daemon** and
-**Termux-uid broker**. UML boots directly from Termux and doesn't use the daemon.
+Chroot uses the privileged APatch daemon and Termux broker. UML boots directly
+from Termux. You can try the SMP kit without installing the APatch module.
 
 ## Start here
 
-- **[Architecture](architecture.md)** — the three-process design and the two Android walls. Read this first.
-- **[Safety](safety.md)** — how a container runs without touching the Android host (audio, mounts). Why this tool exists.
+- **[Architecture](architecture.md)** — how the chroot daemon, broker, and CLI fit together.
+- **[Safety](safety.md)** — what chroot mount and audio isolation does and doesn't protect.
 
 ## Topics
 
 - **[UML](uml.md)** — boot a pre-existing `~/uml/ubuntu.ext4` disk with its own Linux kernel.
+- **[SMP and trial boots](uml-smp.md)** — try the RC3 kernel with two CPUs without writing to that disk.
 - **[Services](services.md)** — mini-systemd init, the `systemctl` shim, managing services from the host.
 - **[Display](display.md)** — GUI apps via Termux:X11 (`--shared-display`).
 - **[LXQt desktop](desktop.md)** — run a lean desktop with private D-Bus and a RAM startup check.
@@ -42,11 +43,11 @@ apatch-chroot service ubuntu start sshd # manage services from host
 apatch-chroot convert ubuntu --move     # import from chroot-distro (no copy)
 apatch-chroot desktop ubuntu --check    # LXQt preflight (v0.5.6+)
 apatch-chroot --help                    # all commands
-apatch-linux uml status                 # show detected UML kernel and disk (preview)
-apatch-linux uml boot                   # start the existing Ubuntu guest (preview)
+apatch-linux uml status                 # show detected UML kernel and disk (RC3)
+apatch-linux uml boot --trial           # run Ubuntu with throwaway disk writes (RC3)
 ```
 
-## Requirements
+## Chroot requirements
 
 - Rooted Android (APatch, or Magisk/KernelSU with path tweaks)
 - Termux (F-Droid build recommended)
@@ -57,9 +58,7 @@ The Go CLI is bundled in the module; Go is only needed for source builds.
 
 ## Get it
 
-The [latest stable release](https://github.com/Developer-lfierro743/apatch-chroot/releases/latest)
-uses the `apatch-chroot` command. To try `apatch-linux`, build the preview
-module using the [repository's build instructions](https://github.com/Developer-lfierro743/apatch-chroot#install).
-Installing the preview is manual and doesn't change the stable update feed.
+- **Stable chroot:** get `apatch-chroot.zip` from the [latest stable release](https://github.com/Developer-lfierro743/apatch-chroot/releases/latest).
+- **UML preview:** [APatch Linux `v0.6.0-rc.3`](https://github.com/Developer-lfierro743/apatch-chroot/releases/tag/v0.6.0-rc.3) is a manual prerelease. Follow the [standalone Termux instructions](uml-smp.md) to try the new kernel. Flash the preview module only if you want the APatch chroot backend too.
 
 > ⚠️ This runs a **root daemon** — read the [safety notes](safety.md) before installing.
