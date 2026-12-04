@@ -16,6 +16,7 @@ from Termux. You can try the SMP kit without installing the APatch module.
 
 ## Start here
 
+- **[What the flip is UML?](uml-faq.md)** — which kernel changed, what stayed put, and why a recovery shell can panic.
 - **[Architecture](architecture.md)** — how the chroot daemon, broker, and CLI fit together.
 - **[Safety](safety.md)** — what chroot mount and audio isolation does and doesn't protect.
 
@@ -61,4 +62,4 @@ The Go CLI is bundled in the module; Go is only needed for source builds.
 - **Stable chroot:** get `apatch-chroot.zip` from the [latest stable release](https://github.com/Developer-lfierro743/apatch-chroot/releases/latest).
 - **UML preview:** [APatch Linux `v0.6.0-rc.3`](https://github.com/Developer-lfierro743/apatch-chroot/releases/tag/v0.6.0-rc.3) is a manual prerelease. Follow the [standalone Termux instructions](uml-smp.md) to try the new kernel. Flash the preview module only if you want the APatch chroot backend too.
 
-> ⚠️ This runs a **root daemon** — read the [safety notes](safety.md) before installing.
+> ⚠️ The APatch module starts a **root daemon** for chroot. Read the [safety notes](safety.md) before installing. The standalone UML kit doesn't start that daemon.

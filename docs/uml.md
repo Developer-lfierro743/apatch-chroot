@@ -9,6 +9,9 @@ UML runs a Linux kernel as a process on Android. Ubuntu has its own kernel and
 PID 1, but the VM starts in regular Termux. It doesn't replace Android's
 kernel, use `/dev/kvm`, or ask the APatch daemon to mount anything.[1][2]
 
+New to this? [What the flip is UML?](uml-faq.md) explains the two kernels, the
+two version numbers, and that scary Bash panic.
+
 | | Chroot | User-Mode Linux |
 |---|---|---|
 | Kernel | Uses Android's kernel. | Runs a separate ARM64 Linux kernel. |

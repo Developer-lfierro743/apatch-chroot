@@ -11,7 +11,8 @@ One Android CLI with two ways to run Linux:
 `~/uml-smp`, next to your old kit. You don't have to wipe a damn thing to try
 the new kernel. `uml boot --trial` starts systemd with temporary disk writes;
 your `~/uml/ubuntu.ext4` stays read-only. See the [SMP quick start](docs/uml-smp.md).
-You don't need to flash APatch for the standalone kit.
+You don't need to flash APatch for the standalone kit. If you're wondering what
+actually changed, start with [What the flip is UML?](docs/uml-faq.md).
 
 The preview module keeps the `apatch-chroot` alias, the same module ID, and
 the stable updater. A chroot named `ubuntu` is not the `~/uml/ubuntu.ext4` VM.
