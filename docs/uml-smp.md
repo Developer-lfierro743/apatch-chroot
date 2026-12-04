@@ -9,6 +9,8 @@ UML runs Ubuntu with its own kernel and scheduler as a regular Termux process.
 It doesn't use the APatch chroot daemon or KVM. RC3 is the APatch release name;
 the kernel in this kit reports `7.2.0-rc4-gd59c9ce45857`.
 
+If those names look like alphabet soup, start with [What the flip is UML?](uml-faq.md).
+
 ## Get RC3
 
 [Download v0.6.0-rc.3](https://github.com/Developer-lfierro743/apatch-chroot/releases/tag/v0.6.0-rc.3).
