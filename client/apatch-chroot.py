@@ -31,7 +31,7 @@ SOCKET_FALLBACKS = (
     "/data/local/tmp/apatch-chroot.sock",
     "/dev/apatch-chroot.sock",
 )
-VERSION = "v0.5.6"
+VERSION = "v0.5.7"
 PROGRAM = "apatch-chroot"
 # Where check-update looks for the latest release.
 GITHUB_REPO = "Developer-lfierro743/apatch-chroot"
@@ -487,10 +487,10 @@ def cmd_kill(name):
     return 1
 
 
-def cmd_exec(name, command, use_init=False, use_box64=False, user=None, as_root=False, shared_display=False, shared_audio=False, shared_storage=False, hardened=True, keep_sysadmin=False):
+def cmd_exec(name, command, use_init=False, use_box64=False, user=None, as_root=False, shared_display=False, shared_audio=False, shared_storage=False, hardened=True, keep_sysadmin=False, proc="hardened"):
     """Run a command non-interactively; print its output and exit code."""
     s = connect()
-    request(s, {"cmd": "exec", "args": {"name": name, "command": command, "use_init": use_init, "use_box64": use_box64, "user": user, "as_root": as_root, "shared_display": shared_display, "shared_audio": shared_audio, "shared_storage": shared_storage, "hardened": hardened, "keep_sysadmin": keep_sysadmin}})
+    request(s, {"cmd": "exec", "args": {"name": name, "command": command, "use_init": use_init, "use_box64": use_box64, "user": user, "as_root": as_root, "shared_display": shared_display, "shared_audio": shared_audio, "shared_storage": shared_storage, "hardened": hardened, "keep_sysadmin": keep_sysadmin, "proc": proc}})
     resp = read_control_line(s)
     s.close()
     if not resp or not resp.get("ok"):
@@ -585,8 +585,8 @@ def cmd_setuser(name, user):
     return 1
 
 
-def cmd_run(name, command, use_init=False, use_box64=False, user=None, as_root=False, shared_display=False, shared_audio=False, shared_storage=False, hardened=True, keep_sysadmin=False):
-    return _run_pty_request({"cmd": "run", "args": {"name": name, "command": command, "use_init": use_init, "use_box64": use_box64, "user": user, "as_root": as_root, "shared_display": shared_display, "shared_audio": shared_audio, "shared_storage": shared_storage, "hardened": hardened, "keep_sysadmin": keep_sysadmin}})
+def cmd_run(name, command, use_init=False, use_box64=False, user=None, as_root=False, shared_display=False, shared_audio=False, shared_storage=False, hardened=True, keep_sysadmin=False, proc="hardened"):
+    return _run_pty_request({"cmd": "run", "args": {"name": name, "command": command, "use_init": use_init, "use_box64": use_box64, "user": user, "as_root": as_root, "shared_display": shared_display, "shared_audio": shared_audio, "shared_storage": shared_storage, "hardened": hardened, "keep_sysadmin": keep_sysadmin, "proc": proc}})
 
 
 def cmd_desktop(argv):
@@ -597,6 +597,8 @@ def cmd_desktop(argv):
     identity.add_argument("--root", action="store_true", dest="as_root")
     parser.add_argument("--check", action="store_true")
     parser.add_argument("--shared-audio", action="store_true")
+    parser.add_argument("--proc", choices=("hardened", "compat"), default="hardened",
+                        help="compat keeps /proc/version etc. (hidepid=2) for Electron apps")
     parser.add_argument("--min-free-mib", type=int, default=argparse.SUPPRESS)
     return _run_pty_request({"cmd": "desktop", "args": vars(parser.parse_args(argv))})
 
@@ -681,7 +683,7 @@ class _suppress:
 # Flags shared by run/login/exec. Boolean flags have no value; --user takes one.
 _BOOL_FLAGS = ("--init", "--box64", "--root", "--shared-display", "--shared-x11",
                "--shared-storage", "--no-harden", "--keep-sysadmin")
-_VALUE_FLAGS = ("--user",)
+_VALUE_FLAGS = ("--user", "--proc")
 
 
 def cmd_ports():
@@ -718,6 +720,7 @@ def parse_session_flags(rest):
         "hardened": True,
         "keep_sysadmin": False,
         "user": None,
+        "proc": "hardened",
     }
     cmd = []
     i = 0
@@ -742,6 +745,12 @@ def parse_session_flags(rest):
         elif a == "--user":
             if i + 1 < len(rest):
                 opts["user"] = rest[i + 1]
+                i += 1
+        elif a == "--proc":
+            # Only compat is meaningful (hardened is the default); anything
+            # else silently keeps the default rather than erroring.
+            if i + 1 < len(rest) and rest[i + 1] == "compat":
+                opts["proc"] = "compat"
                 i += 1
         else:
             cmd.append(a)
@@ -814,6 +823,7 @@ def main(argv):
     if cmd == "exec":
         if len(args) < 3:
             print("usage: apatch-chroot exec NAME [flags] -- CMD [ARG...]", file=sys.stderr)
+            print("  flags: --init --box64 --shared-display --shared-audio --shared-storage --user U --root --proc compat", file=sys.stderr)
             return 2
         name = args[1]
         opts, command = parse_session_flags(args[2:])
@@ -854,7 +864,7 @@ def main(argv):
     if cmd == "run":
         if len(args) < 2:
             print("usage: apatch-chroot run <name> [flags] [-- CMD...]", file=sys.stderr)
-            print("  flags: --init --box64 --shared-display(--shared-x11) --shared-audio --user U --root", file=sys.stderr)
+            print("  flags: --init --box64 --shared-display(--shared-x11) --shared-audio --shared-storage --user U --root --proc compat", file=sys.stderr)
             return 2
         name = args[1]
         opts, command = parse_session_flags(args[2:])
@@ -866,7 +876,7 @@ def main(argv):
     if cmd == "login":
         if len(args) < 2:
             print("usage: apatch-chroot login <name> [flags]", file=sys.stderr)
-            print("  flags: --init --box64 --shared-display(--shared-x11) --shared-audio --shared-storage --user U --root", file=sys.stderr)
+            print("  flags: --init --box64 --shared-display(--shared-x11) --shared-audio --shared-storage --user U --root --proc compat", file=sys.stderr)
             return 2
         name = args[1]
         opts, _command = parse_session_flags(args[2:])

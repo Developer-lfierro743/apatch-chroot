@@ -154,7 +154,7 @@ Everything below is **namespace-scoped** — done inside the container's private
 
 | Threat (root inside the container) | Defense |
 |---|---|
-| Non-process kernel data (`/proc`) | `subset=pid` hides non-process entries (`hidepid=2` fallback limits other users’ process entries); not a PID namespace |
+| Non-process kernel data (`/proc`) | `subset=pid` hides non-process entries (`hidepid=2` fallback limits other users’ process entries); not a PID namespace. `--proc compat` swaps to `hidepid=2`-first so `/proc/version` etc. exist for Electron/VSCode (trade-off: root sees host PIDs) |
 | Unbind drivers, flip kernel knobs (`/sys`) | `/sys` bind-mounted then **read-only** remounted |
 | `dd` a raw block device → brick | `/dev/block` masked with an empty read-only tmpfs |
 | Talk to Android's control sockets (set host **system properties** via `/dev/socket/property_service`, logd…) | `/dev/socket` masked |
@@ -297,7 +297,7 @@ apatch-chroot kill ubuntu     # ...until you stop the container
 |---|---|
 | `daemon/daemon.py` | Privileged core. Root, started at boot. Dials the broker and serves requests; performs `chroot`/`mount`/`openpty`. |
 | `daemon/daemon_cmds.py` | Container commands (run/exec/install/list/clone/push/pull/convert/kill/remove/service), init staging, DNS manager, capability-drop policy, `ports`. |
-| `daemon/mounts.py` | The fortress: private mount namespace, `/proc subset=pid`, RO `/sys`, `/dev` masks, shared-storage binds, teardown ordering. |
+| `daemon/mounts.py` | The fortress: private mount namespace, `/proc subset=pid` (+ `--proc compat` hidepid ladder), RO `/sys`, `/dev` masks, shared-storage binds, teardown ordering. |
 | `daemon/syscalls.py` | ctypes mount/unshare/prctl helpers, capability constants + `HARDEN_DROP` set. |
 | `daemon/broker.py` | Termux-uid relay. Owns the `app_data_file` socket the CLI reaches; pairs CLI connections with core connections. |
 | `systemd/systemctl.py` | **Modified systemd**: init supervisor (PID 1 in the chroot) + systemctl client — unit files, dependency order, RestartSec, control socket. MIT, clean-room. |

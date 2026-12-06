@@ -700,6 +700,7 @@ def run_container(args, conn, *, desktop=False):
     use_mount_ns = args.get("mounts", True)
     use_display = args.get("shared_display", False)
     use_audio = args.get("shared_audio", False)
+    proc_mode = "compat" if args.get("proc") == "compat" else "hardened"
 
     pid = os.fork()
     if pid == 0:
@@ -716,7 +717,8 @@ def run_container(args, conn, *, desktop=False):
             if desktop:
                 import mounts as mounts_mod
                 mounts_mod.enter_private_mount_ns()
-                audio_bound = mounts_mod.setup_desktop_mounts(rootfs, audio=use_audio)
+                audio_bound = mounts_mod.setup_desktop_mounts(rootfs, audio=use_audio,
+                                                              proc_mode=proc_mode)
                 if use_audio and not audio_bound:
                     os.write(2, b"apatch-chroot: no shareable PulseAudio socket; continuing without audio\n")
                 os.chroot(rootfs)
@@ -744,6 +746,7 @@ def run_container(args, conn, *, desktop=False):
                     mounts_mod.setup_mounts(
                         rootfs, x11=use_display, audio=use_audio,
                         shared_storage=args.get("shared_storage", False),
+                        proc_mode=proc_mode,
                     )
                 except OSError as e:
                     # Fail safe: no mounts, chroot only. Tell the user why.
@@ -1434,6 +1437,7 @@ def exec_container(args, conn):
                     rootfs, x11=args.get("shared_display", False),
                     audio=args.get("shared_audio", False),
                     shared_storage=args.get("shared_storage", False),
+                    proc_mode="compat" if args.get("proc") == "compat" else "hardened",
                 )
             except OSError:
                 pass

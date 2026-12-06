@@ -4,6 +4,23 @@ Highlights per release. Full notes live in the tagged
 `RELEASE_NOTES_v*.md` files and on the
 [releases page](https://github.com/Developer-lfierro743/apatch-chroot/releases).
 
+## v0.5.7 — proc compat mode (versionCode 22)
+
+- **New `--proc compat`** session flag for `run`/`login`/`exec`/`desktop`.
+  `subset=pid` (the hardened default) hides ALL non-process `/proc` entries
+  on modern kernels — `/proc/version`, `cpuinfo`, `meminfo`, `uptime`,
+  `loadavg`, `stat`, even `/proc/sys` (verified on 5.10.240-android12) —
+  which Chromium/Electron apps (VSCode) read at startup. `compat` mounts
+  `/proc` with `hidepid=2` first instead: those global files exist, and
+  non-root guests still see only their own processes. Trade-off: a root
+  guest can see host PIDs. The default stays `hardened`.
+- Daemon plumbing: `run`/`exec`/`desktop` forward the mode to
+  `mounts.setup_mounts` / `mounts.setup_desktop_mounts` (ladder per mode:
+  hardened = subset=pid → hidepid=2 → plain; compat = hidepid=2 → plain).
+- 8 new stdlib-unittest tests (`test_proc_modes.py`): ladder selection and
+  fallbacks per mode, the desktop ladder, the daemon pass-through
+  (exec → setup_mounts kwargs), and CLI flag parsing.
+
 ## v0.5.6 — LXQt desktop (versionCode 21)
 
 - `apatch-chroot desktop NAME` reuses Termux:X11 and optionally PulseAudio. The

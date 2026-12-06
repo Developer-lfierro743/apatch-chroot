@@ -127,7 +127,8 @@ def _assert_safe_rootfs(rootfs):
         raise OSError(f"refusing to mount into rootfs outside {CONTAINERS_DIR}: {real}")
 
 
-def setup_mounts(rootfs, x11=False, audio=False, shared_storage=False):
+def setup_mounts(rootfs, x11=False, audio=False, shared_storage=False,
+                 proc_mode="hardened"):
     """Mount the standard pseudo-filesystem set into *rootfs*. Returns mount list.
 
     Order matters: parents before children. Each entry is recorded so teardown
@@ -152,7 +153,10 @@ def setup_mounts(rootfs, x11=False, audio=False, shared_storage=False):
     Containment hardening (v0.5.0), all namespace-scoped so the host mount
     table is never touched:
       - /proc mounted with subset=pid (+hidepid=2 fallback): the guest — even
-        as root — sees only its own process tree, never host processes.
+        as root — sees only its own process tree, never host processes. The
+        opt-in proc_mode="compat" swaps the ladder to hidepid=2-first so
+        global /proc files (/proc/version, cpuinfo, meminfo, ...) exist for
+        Chromium/Electron apps; a root guest then sees host PIDs.
       - /sys bound READ-ONLY: guest root cannot write sysfs (no driver
         unbinds, no kernel knob changes).
       - /dev/block and /dev/socket masked with an empty read-only tmpfs:
@@ -178,18 +182,33 @@ def setup_mounts(rootfs, x11=False, audio=False, shared_storage=False):
     # sudo silently fails to elevate. Namespace-scoped, host untouched.
     _try(lambda: _remount_suid_exec(rootfs), "rootfs")
 
-    # procfs (fresh). Containment ladder, best first:
+    # procfs (fresh). Two ladders, chosen by *proc_mode*:
+    #
+    # hardened (default) — containment first:
     #   subset=pid    — the mount shows ONLY the mounting process's tree, even
     #                   to root inside. The guest cannot see host processes.
-    #   hidepid=2     — non-root guests see only their own processes (older
-    #                   kernels; root still sees everything, accepted fallback).
+    #                   On kernels >=5.x it hides ALL non-process entries too:
+    #                   no /proc/version, cpuinfo, meminfo, uptime, loadavg,
+    #                   stat, not even /proc/sys (verified on 5.10.240-android12).
+    #                   Chromium/Electron apps read those at startup and fail.
+    #   hidepid=2     — non-root guests see only their own processes; the
+    #                   global files above are present.
     #   plain proc    — last resort (very old kernels).
+    #
+    # compat — Electron/VSCode-friendly (opt-in via --proc compat):
+    #   hidepid=2 first (global /proc files kept, non-root guests still
+    #   process-isolated), then plain proc. Trade-off: a root guest can see
+    #   host process IDs.
     def _proc(opts):
         mount("proc", os.path.join(rootfs, "proc"), "proc", 0, opts)
 
-    if not _try(lambda: _proc("subset=pid"), "proc"):
+    if proc_mode == "compat":
         if not _try(lambda: _proc("hidepid=2"), "proc"):
             _try(lambda: _proc(""), "proc")
+    else:
+        if not _try(lambda: _proc("subset=pid"), "proc"):
+            if not _try(lambda: _proc("hidepid=2"), "proc"):
+                _try(lambda: _proc(""), "proc")
 
     # sysfs: bind the host's /sys so the guest sees real hardware — READ-ONLY.
     # A read-write sysfs would let guest root unbind drivers or flip kernel
@@ -393,7 +412,7 @@ def _desktop_audio_sources():
             yield os.path.join(directory, name, "native")
 
 
-def setup_desktop_mounts(rootfs, *, audio=False):
+def setup_desktop_mounts(rootfs, *, audio=False, proc_mode="hardened"):
     """Mount a minimal desktop view. No host directory is recursively bound."""
     if not _root_is_private():
         raise OSError("desktop requires a verified private mount namespace")
@@ -414,10 +433,16 @@ def setup_desktop_mounts(rootfs, *, audio=False):
         with _desktop_target(rootfs, parts) as target:
             mount(fstype, target, fstype, flags, options)
 
-    try:
-        filesystem(("proc",), "proc", safe | MS_RDONLY, "subset=pid")
-    except OSError:
-        filesystem(("proc",), "proc", safe | MS_RDONLY, "hidepid=2")
+    if proc_mode == "compat":
+        try:
+            filesystem(("proc",), "proc", safe | MS_RDONLY, "hidepid=2")
+        except OSError:
+            filesystem(("proc",), "proc", safe | MS_RDONLY, "")
+    else:
+        try:
+            filesystem(("proc",), "proc", safe | MS_RDONLY, "subset=pid")
+        except OSError:
+            filesystem(("proc",), "proc", safe | MS_RDONLY, "hidepid=2")
     filesystem(("dev",), "tmpfs", MS_NOSUID | MS_NOEXEC, "mode=0755,size=1M")
     filesystem(("dev", "pts"), "devpts", MS_NOSUID | MS_NOEXEC,
                "newinstance,ptmxmode=0666,mode=620")
